@@ -1,4 +1,58 @@
 import sqlite3
+from contextlib import closing
+
+
+def save_prices(db_path, rows):
+    if not rows:
+        return
+
+    # Refresh the returned dates atomically, including in databases created by older versions.
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS air_info '
+            '(departcity TEXT, arrivalcity TEXT, date TEXT, price INT, platform TEXT)'
+        )
+        conn.executemany(
+            'DELETE FROM air_info WHERE departcity = ? AND arrivalcity = ? AND date = ? AND platform = ?',
+            ((depart, arrival, date, platform) for depart, arrival, date, _, platform in rows)
+        )
+        conn.executemany(
+            'INSERT INTO air_info (departcity, arrivalcity, date, price, platform) VALUES (?, ?, ?, ?, ?)',
+            rows
+        )
+
+
+def cleanup_prices(db_paths, before, expected_count=None):
+    paths = [path for path in db_paths if path.is_file()]
+    if not paths:
+        return 0, False
+
+    with closing(sqlite3.connect(paths[0])) as conn, conn:
+        schemas = ['main']
+        for index, path in enumerate(paths[1:], start=1):
+            schema = f'prices_{index}'
+            conn.execute(f'ATTACH DATABASE ? AS {schema}', (str(path),))
+            schemas.append(schema)
+
+        deleting = expected_count is not None
+        conn.execute('BEGIN IMMEDIATE' if deleting else 'BEGIN')
+        tables = [
+            f'{schema}.air_info'
+            for schema in schemas
+            if conn.execute(
+                f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = 'air_info'"
+            ).fetchone()
+        ]
+        count = sum(
+            conn.execute(f"SELECT COUNT(*) FROM {table} WHERE date < ?", (before,)).fetchone()[0]
+            for table in tables
+        )
+        if not deleting or count != expected_count:
+            return count, False
+
+        for table in tables:
+            conn.execute(f"DELETE FROM {table} WHERE date < ?", (before,))
+        return count, True
 
 '''写一个类打包成库，通用于储存信息的sqlite'''
 '''函数返回值可优化'''

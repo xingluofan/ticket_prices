@@ -4,9 +4,14 @@ import os
 import subprocess
 import sys
 import json
+from pathlib import Path
 import common.city_code
+from common.database import cleanup_prices
+from common.query import COLLECTION_STOPPED_PREFIX, selected_routes, validate_date_range
 
 app = Flask(__name__)
+BASE_DIR = Path(__file__).resolve().parent
+PLATFORMS = ('feizhu', 'xiecheng')
 
 def get_db_data(db_path):
     if not os.path.exists(db_path):
@@ -37,60 +42,144 @@ def get_db_data(db_path):
         return []
 
 @app.route('/')
+@app.route('/collect', strict_slashes=False)
 def index():
-    return send_file('index.html')
+    return send_file(BASE_DIR / 'index.html')
 
 @app.route('/api/cities')
 def get_cities():
     return jsonify(common.city_code.all_cities)
 
+
+@app.get('/api/city-groups')
+def get_city_groups():
+    return jsonify(common.city_code.grouped_cities())
+
+
+@app.post('/api/cleanup/preview')
+@app.post('/api/cleanup')
+def cleanup():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "请求必须是 JSON 对象"}), 400
+
+    platform = data.get('platform')
+    if not isinstance(platform, str) or (platform != 'all' and platform not in PLATFORMS):
+        return jsonify({"error": "请选择要清理的数据平台"}), 400
+
+    before = data.get('before')
+    try:
+        if before is None:
+            raise ValueError()
+        validate_date_range(before, before)
+    except ValueError:
+        return jsonify({"error": "请选择有效的清理日期"}), 400
+
+    expected_count = None
+    if request.path == '/api/cleanup':
+        expected_count = data.get('expected_count')
+        if type(expected_count) is not int or expected_count < 1:
+            return jsonify({"error": "请先预览需要清理的记录"}), 400
+
+    platforms = PLATFORMS if platform == 'all' else [platform]
+    db_paths = [BASE_DIR / f'{key}_info.sqlite' for key in platforms]
+    try:
+        count, deleted = cleanup_prices(db_paths, before, expected_count)
+    except sqlite3.Error:
+        app.logger.exception('Unable to clean up locally stored prices')
+        return jsonify({"error": "无法访问本地数据库，请稍后重试"}), 503
+
+    if expected_count is None:
+        return jsonify({"count": count})
+    if not deleted:
+        return jsonify({"error": "匹配的记录数已变化，请重新预览", "count": count}), 409
+    return jsonify({"deleted": count})
+
+
 @app.route('/api/run_script', methods=['POST'])
 def run_script():
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "请求必须是 JSON 对象"}), 400
     script_type = data.get('type')
     cities = data.get('cities')
     cookie = data.get('cookie')
+    departures, arrivals = data.get('departures'), data.get('arrivals')
+    start_date, end_date = data.get('start_date'), data.get('end_date')
+    explicit_routes = 'departures' in data or 'arrivals' in data
 
-    if script_type == 'feizhu':
-        script_name = 'feizhu.py'
-    elif script_type == 'xiecheng':
-        script_name = 'xiecheng.py'
-    else:
-        return jsonify({"error": "Invalid script type"}), 400
+    if script_type not in PLATFORMS:
+        return jsonify({"error": "不支持的平台"}), 400
+    script_name = f'{script_type}.py'
+
+    try:
+        validate_date_range(start_date, end_date)
+        if explicit_routes:
+            if cities is not None:
+                raise ValueError('请直接指定出发城市和到达城市')
+            selected_routes(departures, arrivals)
+            if start_date is None:
+                raise ValueError('请选择出发日期范围')
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    if cities is not None and (
+        not isinstance(cities, dict)
+        or len(cities) < 2
+        or any(not isinstance(name, str) or not name for name in cities.values())
+        or len(set(cities.values())) != len(cities)
+    ):
+        return jsonify({"error": "请至少选择两个不同的城市"}), 400
+    if cookie is not None and not isinstance(cookie, str):
+        return jsonify({"error": "Cookie 必须是字符串"}), 400
 
     def generate():
-        cmd = [sys.executable, script_name]
-        if cities:
+        cmd = [sys.executable, '-u', script_name, '--progress-json']
+        if explicit_routes:
+            cmd.extend(['--departures', json.dumps(departures), '--arrivals', json.dumps(arrivals)])
+        elif cities is not None:
             cmd.extend(['--cities', json.dumps(cities)])
+        if start_date is not None:
+            cmd.extend(['--start-date', start_date, '--end-date', end_date])
         if cookie and script_type == 'feizhu':
-            cmd.extend(['--cookie', cookie])
+            cmd.append(f'--cookie={cookie}')
 
-        process = subprocess.Popen(
+        stop_reason = None
+        with subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            cwd=os.path.dirname(os.path.abspath(__file__)),
+            cwd=BASE_DIR,
             bufsize=1
-        )
+        ) as process:
+            for line in process.stdout:
+                line = line.rstrip()
+                if line.startswith(COLLECTION_STOPPED_PREFIX):
+                    stop_reason = line.removeprefix(COLLECTION_STOPPED_PREFIX)
+                else:
+                    yield f"data: {line}\n\n"
 
-        for line in process.stdout:
-            yield f"data: {line}\n\n"
-
-        process.wait()
+            process.wait()
         if process.returncode == 0:
             yield "data: [DONE]\n\n"
+        elif process.returncode == 3:
+            message = stop_reason or "部分航线采集失败，详情见采集日志。"
+            yield f"data: [PARTIAL] {message}\n\n"
+        elif process.returncode == 4:
+            yield "data: [EMPTY] 所选日期内没有采集到新报价。\n\n"
         else:
-            yield f"data: [ERROR] Process exited with code {process.returncode}\n\n"
+            message = stop_reason or "采集失败，详情见采集日志。"
+            yield f"data: [ERROR] {message}\n\n"
 
     return Response(stream_with_context(generate()), mimetype='text/event-stream')
 
 @app.route('/api/data')
 def get_data():
-    feizhu_data = get_db_data('feizhu_info.sqlite')
-    xiecheng_data = get_db_data('xiecheng_info.sqlite')
-    return jsonify(feizhu_data + xiecheng_data)
+    return jsonify([
+        row for name in PLATFORMS for row in get_db_data(BASE_DIR / f'{name}_info.sqlite')
+    ])
 
 if __name__ == '__main__':
     print("Starting server at http://localhost:5001")
-    app.run(debug=True, port=5001)
+    app.run(port=5001)

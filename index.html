@@ -3,151 +3,238 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>机票价格可视化</title>
-    <!-- Vue 3 -->
+    <title>机票价格查询与分析</title>
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
-    <!-- Element Plus -->
-    <link
-      rel="stylesheet"
-      href="https://unpkg.com/element-plus/dist/index.css"
-    />
+    <link rel="stylesheet" href="https://unpkg.com/element-plus/dist/index.css" />
     <script src="https://unpkg.com/element-plus"></script>
-    <!-- ECharts (Optional for future charts) -->
-    <script src="https://unpkg.com/echarts/dist/echarts.min.js"></script>
     <style>
       body {
-        font-family: "Helvetica Neue", Helvetica, "PingFang SC",
-          "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
         margin: 0;
-        padding: 20px;
-        background-color: #f5f7fa;
+        background: #f5f7fa;
+        color: #202735;
+        font: 14px/1.5 "Helvetica Neue", Helvetica, "PingFang SC",
+          "Microsoft YaHei", Arial, sans-serif;
       }
-      .container {
-        max-width: 1200px;
-        margin: 0 auto;
-        background: white;
-        padding: 20px;
-        border-radius: 8px;
-        box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.1);
+      [v-cloak] { display: none; }
+      .container { max-width: 1180px; margin: 0 auto; padding: 32px 24px 48px; }
+      h1, h2 { margin: 0; line-height: 1.25; }
+      h1 { font-size: 26px; }
+      h2 { font-size: 19px; }
+      .page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 22px; }
+      .page-nav { display: flex; gap: 6px; }
+      .page-nav a { padding: 7px 12px; text-decoration: none; color: #46546a; border-radius: 6px; }
+      .page-nav a[aria-current="page"] { background: #e8f1ff; color: #1654a5; font-weight: 650; }
+      .panel {
+        padding: 22px;
+        margin-bottom: 18px;
+        background: #fff;
+        border: 1px solid #e2e7ee;
+        border-radius: 10px;
       }
-      .header {
-        text-align: center;
-        margin-bottom: 30px;
+      .query-grid, .filter-grid {
+        display: grid;
+        align-items: start;
+        gap: 12px 16px;
       }
-      .filters {
+      .query-grid {
+        grid-template-columns: minmax(230px, 340px) minmax(0, 1fr);
+      }
+      .query-grid .el-form-item, .filter-grid .el-form-item { margin-bottom: 0; }
+      .query-grid .el-select, .filter-grid .el-select { width: 100%; }
+      .query-grid .el-date-editor, .filter-grid .el-date-editor { width: 100%; min-width: 0; box-sizing: border-box; }
+      .query-actions, .section-heading {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px 16px;
+      }
+      .query-actions { margin-top: 16px; }
+      .section-heading { justify-content: space-between; gap: 6px 16px; margin-bottom: 14px; }
+      .route-count { color: #5e6777; }
+      .query-status { margin: 12px 0 0; color: #46546a; }
+      .query-status.error { color: #b23032; }
+      .query-status.success { color: #197447; }
+      .city-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 12px 0 16px; }
+      .city-picker { min-width: 0; margin: 0; padding: 12px; border: 1px solid #e2e7ee; border-radius: 8px; }
+      .city-picker legend { padding: 0 5px; font-weight: 650; }
+      .city-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; min-height: 30px; gap: 2px 8px; color: #5e6777; }
+      .city-tree { max-height: 250px; overflow: auto; margin-top: 5px; }
+      .city-tree .el-tree-node__content { min-height: 31px; }
+      .city-tree .el-tree-node__label { white-space: normal; }
+      .city-hint { margin: 0; color: #5e6777; }
+      .job-reports { margin: 8px 0 0; padding-left: 20px; color: #46546a; }
+      .cleanup-form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin-top: 12px; }
+      .cleanup-form .el-form-item { margin-bottom: 0; }
+      .cleanup-form .el-select { width: 160px; }
+      .results-link { color: #1654a5; }
+      .filter-grid {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(240px, 1.35fr) minmax(94px, .65fr) minmax(106px, .7fr);
+        margin-bottom: 16px;
+      }
+      .stats {
+        margin: 0 0 12px;
         display: flex;
         flex-wrap: wrap;
-        gap: 20px;
-        margin-bottom: 20px;
-        padding: 20px;
-        background: #f0f9eb;
-        border-radius: 4px;
+        gap: 4px 22px;
+        color: #5e6777;
       }
-      .filter-item {
-        display: flex;
-        flex-direction: column;
-        gap: 5px;
-      }
-      .filter-label {
-        font-size: 14px;
-        color: #606266;
-        font-weight: bold;
-      }
-      .data-table {
-        margin-top: 20px;
-      }
-      .stats-cards {
-        display: flex;
-        gap: 20px;
-        margin-bottom: 20px;
-      }
-      .stat-card {
+      .stats div { display: flex; align-items: baseline; gap: 7px; }
+      .stats dd { margin: 0; color: #202735; font-weight: 650; font-variant-numeric: tabular-nums; }
+      .price { color: #a4422b; font-weight: 650; font-variant-numeric: tabular-nums; }
+      .pagination { display: flex; margin-top: 16px; overflow-x: auto; }
+      .log-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 16px; }
+      .log-progress { padding: 12px; background: #f5f7fa; border-radius: 8px; }
+      .log-progress-count { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
+      .log-progress-outcomes { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; color: #5e6777; }
+      .log {
+        box-sizing: border-box;
         flex: 1;
-        padding: 15px;
-        background: #ecf5ff;
-        border-radius: 4px;
-        text-align: center;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 14px;
+        background: #f5f7fa;
+        color: #28354a;
+        border-radius: 8px;
+        font-family: monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
       }
-      .stat-value {
-        font-size: 24px;
-        font-weight: bold;
-        color: #409eff;
+      @media (max-width: 980px) {
+        .query-grid, .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       }
-      .stat-label {
-        font-size: 14px;
-        color: #909399;
+      @media (max-width: 640px) {
+        .container { padding: 20px 12px 32px; }
+        .panel { padding: 14px; }
+        .query-grid, .filter-grid, .city-grid { grid-template-columns: minmax(0, 1fr); }
       }
     </style>
   </head>
   <body>
-    <div id="app">
-      <div class="container">
-        <div class="header">
-          <h1>✈️ 机票价格查询与分析</h1>
-          <div style="display: flex; gap: 10px; justify-content: center">
-            <el-button type="primary" @click="openUpdateDialog('feizhu')"
-              >更新飞猪数据</el-button
-            >
-            <el-button type="warning" @click="openUpdateDialog('xiecheng')"
-              >更新携程数据</el-button
-            >
-          </div>
-        </div>
+    <main id="app" class="container" v-cloak>
+      <header class="page-header">
+        <h1>机票价格查询与分析</h1>
+        <nav class="page-nav" aria-label="页面导航">
+          <a href="/" :aria-current="collectPage ? null : 'page'">票价查询</a>
+          <a href="/collect" :aria-current="collectPage ? 'page' : null">数据采集</a>
+        </nav>
+      </header>
 
-        <!-- Stats -->
-        <div class="stats-cards">
-          <div class="stat-card">
-            <div class="stat-value">{{ filteredData.length }}</div>
-            <div class="stat-label">航班数量</div>
+      <section v-if="collectPage" class="panel" aria-labelledby="query-heading">
+        <div class="section-heading"><h2 id="query-heading">采集新票价</h2></div>
+        <p class="city-hint">勾选省份可选中该省全部城市，展开后可单独勾选。每条航线按从出发地到目的地的单程方向采集。</p>
+        <el-form label-position="top" @submit.prevent="startCollection">
+          <div class="city-grid" v-loading="loadingCities">
+            <fieldset v-for="field in cityFields" :key="field.key" class="city-picker" :disabled="running">
+              <legend>{{ field.label }}</legend>
+              <el-input
+                v-model="citySearch[field.key]"
+                placeholder="搜索省份、城市或代码"
+                :aria-label="'搜索' + field.label"
+                clearable
+                @input="filterCityTree(field.key, $event)"
+              ></el-input>
+              <div class="city-meta">
+                <span>已选 {{ query[field.key].length }} 个城市</span>
+                <div>
+                  <el-button
+                    v-if="field.key === 'arrivals'"
+                    link type="primary"
+                    :disabled="running || !query.departures.length"
+                    @click="setSelection('arrivals', query.departures)"
+                  >复制出发城市</el-button>
+                  <el-button link type="primary" :disabled="running || !query[field.key].length" @click="setSelection(field.key, [])">清空</el-button>
+                </div>
+              </div>
+              <el-tree
+                :ref="(tree) => setCityTree(field.key, tree)"
+                class="city-tree"
+                :data="cityNodes"
+                :props="treeProps"
+                node-key="id"
+                show-checkbox
+                :expand-on-click-node="false"
+                :check-on-click-leaf="false"
+                :filter-node-method="matchCity"
+                empty-text="没有匹配的城市"
+                @check="syncSelection(field.key)"
+              ></el-tree>
+            </fieldset>
           </div>
-          <div class="stat-card">
-            <div class="stat-value">¥{{ minPrice }}</div>
-            <div class="stat-label">最低价格</div>
+          <div class="query-grid">
+            <el-form-item label="出发日期">
+              <el-date-picker
+                v-model="query.dateRange"
+                :disabled="running"
+                type="daterange"
+                range-separator="至"
+                start-placeholder="开始日期"
+                end-placeholder="结束日期"
+                value-format="YYYY-MM-DD"
+                unlink-panels
+              ></el-date-picker>
+            </el-form-item>
+            <el-form-item label="采集平台">
+              <el-checkbox-group v-model="query.platforms" :disabled="running">
+                <el-checkbox v-for="platform in platforms" :key="platform.key" :value="platform.key">{{ platform.name }}</el-checkbox>
+              </el-checkbox-group>
+            </el-form-item>
           </div>
-          <div class="stat-card">
-            <div class="stat-value">¥{{ avgPrice }}</div>
-            <div class="stat-label">平均价格</div>
+          <div class="query-actions">
+            <el-button type="primary" native-type="submit" :loading="running" :disabled="loadingCities || cleanupBusy">
+              开始采集
+            </el-button>
+            <span class="route-count">{{ routeCount }} 条单程航线<span v-if="query.platforms.length > 1"> · {{ query.platforms.length }} 个平台</span></span>
+            <el-button v-if="logs.length" link type="primary" @click="logVisible = true">查看采集日志</el-button>
+            <a v-if="resultsLink" :href="resultsLink" class="results-link">查看本次结果</a>
           </div>
-        </div>
+          <p v-if="status.message" :class="['query-status', status.kind]" role="status">{{ status.message }}</p>
+          <ul v-if="reports.length > 1 || (running && reports.length)" class="job-reports">
+            <li v-for="report in reports" :key="report.platform">{{ report.platform }} · {{ report.message }}</li>
+          </ul>
+        </el-form>
+      </section>
 
-        <!-- Filters -->
-        <div class="filters">
-          <div class="filter-item">
-            <span class="filter-label">出发城市</span>
-            <el-select
-              v-model="filters.departcity"
-              placeholder="全部"
-              clearable
-              style="width: 150px"
-            >
-              <el-option
-                v-for="city in uniqueDepartCities"
-                :key="city"
-                :label="city"
-                :value="city"
-              ></el-option>
+      <section v-if="collectPage" class="panel" aria-labelledby="cleanup-heading">
+        <div class="section-heading"><h2 id="cleanup-heading">清理旧数据</h2></div>
+        <p class="city-hint">按航班的出发日期清理本地报价。所选日期当天的记录会保留。</p>
+        <el-form class="cleanup-form" label-position="top" @submit.prevent="previewCleanup">
+          <el-form-item label="清理早于此日期的报价">
+            <el-date-picker
+              v-model="cleanupOptions.before" type="date" value-format="YYYY-MM-DD"
+              :disabled="cleanupBusy" :clearable="false"
+            ></el-date-picker>
+          </el-form-item>
+          <el-form-item label="清理平台">
+            <el-select v-model="cleanupOptions.platform" :disabled="cleanupBusy">
+              <el-option label="全部平台" value="all"></el-option>
+              <el-option v-for="platform in platforms" :key="platform.key" :label="platform.name" :value="platform.key"></el-option>
             </el-select>
-          </div>
+          </el-form-item>
+          <el-button native-type="submit" :loading="cleanupBusy" :disabled="running">预览清理</el-button>
+        </el-form>
+        <p v-if="cleanupStatus.message" :class="['query-status', cleanupStatus.kind]" role="status">{{ cleanupStatus.message }}</p>
+      </section>
 
-          <div class="filter-item">
-            <span class="filter-label">到达城市</span>
+      <section v-if="!collectPage" class="panel" aria-labelledby="results-heading">
+        <div class="section-heading">
+          <h2 id="results-heading">本地票价</h2>
+          <el-button link type="primary" @click="resetFilters">重置筛选</el-button>
+        </div>
+        <el-form label-position="top" class="filter-grid" @submit.prevent>
+          <el-form-item v-for="field in cityFields" :key="field.key" :label="field.label">
             <el-select
-              v-model="filters.arrivalcity"
+              v-model="filters[field.key]"
               placeholder="全部"
+              multiple
+              filterable
               clearable
-              style="width: 150px"
+              collapse-tags
+              collapse-tags-tooltip
             >
-              <el-option
-                v-for="city in uniqueArrivalCities"
-                :key="city"
-                :label="city"
-                :value="city"
-              ></el-option>
+              <el-option v-for="city in cityFilters[field.key]" :key="city" :label="city" :value="city"></el-option>
             </el-select>
-          </div>
-
-          <div class="filter-item">
-            <span class="filter-label">日期范围</span>
+          </el-form-item>
+          <el-form-item label="出发日期">
             <el-date-picker
               v-model="filters.dateRange"
               type="daterange"
@@ -155,390 +242,415 @@
               start-placeholder="开始日期"
               end-placeholder="结束日期"
               value-format="YYYY-MM-DD"
-              style="width: 300px"
-            />
-          </div>
-
-          <div class="filter-item">
-            <span class="filter-label">平台</span>
-            <el-select
-              v-model="filters.platform"
-              placeholder="全部"
-              clearable
-              style="width: 150px"
-            >
-              <el-option
-                v-for="p in uniquePlatforms"
-                :key="p"
-                :label="p"
-                :value="p"
-              ></el-option>
+              unlink-panels
+            ></el-date-picker>
+          </el-form-item>
+          <el-form-item label="平台">
+            <el-select v-model="filters.platform" placeholder="全部" clearable>
+              <el-option v-for="platform in platforms" :key="platform.key" :label="platform.name" :value="platform.name"></el-option>
             </el-select>
-          </div>
+          </el-form-item>
+          <el-form-item label="最高票价（元）">
+            <el-input v-model="filters.maxPrice" type="number" placeholder="不限" min="0" clearable></el-input>
+          </el-form-item>
+        </el-form>
 
-          <div
-            class="filter-item"
-            style="
-              flex: 1;
-              align-items: flex-end;
-              justify-content: flex-end;
-              display: flex;
-            "
-          >
-            <el-button type="primary" @click="resetFilters">重置筛选</el-button>
-          </div>
-        </div>
-
-        <!-- Table -->
-        <div class="data-table">
-          <el-table
-            :data="paginatedData"
-            style="width: 100%"
-            stripe
-            border
-            v-loading="loading"
-          >
-            <el-table-column
-              prop="departcity"
-              label="出发城市"
-              sortable
-              width="120"
-            ></el-table-column>
-            <el-table-column
-              prop="arrivalcity"
-              label="到达城市"
-              sortable
-              width="120"
-            ></el-table-column>
-            <el-table-column
-              prop="date"
-              label="日期"
-              sortable
-              width="150"
-            ></el-table-column>
-            <el-table-column prop="price" label="价格 (¥)" sortable width="120">
-              <template #default="scope">
-                <span style="color: #f56c6c; font-weight: bold"
-                  >¥{{ scope.row.price }}</span
-                >
-              </template>
-            </el-table-column>
-            <el-table-column
-              prop="platform"
-              label="平台"
-              sortable
-            ></el-table-column>
-          </el-table>
-
-          <div style="margin-top: 20px; display: flex; justify-content: center">
-            <el-pagination
-              background
-              layout="prev, pager, next, sizes, total"
-              :total="filteredData.length"
-              :page-sizes="[10, 20, 50, 100]"
-              v-model:page-size="pageSize"
-              v-model:current-page="currentPage"
-            />
-          </div>
-        </div>
-      </div>
-      <el-dialog
-        v-model="updateDialogVisible"
-        title="选择城市并更新数据"
-        width="760px"
-      >
-        <div style="margin-bottom: 16px">
-          <p>请选择需要爬取的城市（默认全选可能会非常慢）：</p>
-          <el-transfer
-            v-model="selectedCityKeys"
-            :data="allCityOptions"
-            :titles="['可选城市', '已选城市']"
-            filterable
-            filter-placeholder="搜索城市"
-          ></el-transfer>
-        </div>
-        <template #footer>
-          <span class="dialog-footer">
-            <el-button @click="updateDialogVisible = false">取消</el-button>
-            <el-button
-              type="primary"
-              @click="startUpdate"
-              :loading="refreshing"
-            >
-              开始更新 ({{ updateType === 'feizhu' ? '飞猪' : '携程' }})
-            </el-button>
-          </span>
-        </template>
-      </el-dialog>
-
-      <el-drawer
-        v-model="logDrawerVisible"
-        title="更新进度日志"
-        direction="rtl"
-        size="50%"
-      >
-        <div
-          style="
-            background: #1e1e1e;
-            color: #fff;
-            padding: 15px;
-            height: 100%;
-            overflow-y: auto;
-            font-family: monospace;
-            white-space: pre-wrap;
-          "
-          ref="logContainer"
+        <dl class="stats">
+          <div><dt>记录</dt><dd>{{ filteredRows.length }} 条</dd></div>
+          <div><dt>最低价</dt><dd>{{ filteredRows.length ? '¥' + minPrice : '—' }}</dd></div>
+          <div><dt>均价</dt><dd>{{ filteredRows.length ? '¥' + averagePrice : '—' }}</dd></div>
+        </dl>
+        <el-table
+          :data="pageRows"
+          :default-sort="{ prop: 'price', order: 'ascending' }"
+          @sort-change="sortRows"
+          v-loading="loadingRows"
+          empty-text="没有符合条件的已保存报价"
+          stripe
         >
-          <div v-for="(log, index) in logs" :key="index">{{ log }}</div>
+          <el-table-column prop="departcity" label="出发城市" sortable="custom" min-width="118"></el-table-column>
+          <el-table-column prop="arrivalcity" label="到达城市" sortable="custom" min-width="118"></el-table-column>
+          <el-table-column prop="date" label="出发日期" sortable="custom" min-width="134"></el-table-column>
+          <el-table-column prop="price" label="票价" sortable="custom" min-width="104">
+            <template #default="{ row }"><span class="price">¥{{ row.price }}</span></template>
+          </el-table-column>
+          <el-table-column prop="platform" label="平台" sortable="custom" min-width="93"></el-table-column>
+        </el-table>
+        <div v-if="filteredRows.length" class="pagination">
+          <el-pagination
+            v-model:page-size="pageSize"
+            v-model:current-page="currentPage"
+            :total="filteredRows.length"
+            :page-sizes="[10, 20, 50, 100]"
+            :pager-count="5"
+            layout="prev, pager, next, sizes"
+          ></el-pagination>
+        </div>
+      </section>
+
+      <el-drawer v-model="logVisible" title="采集日志" size="min(620px, 100vw)">
+        <div class="log-layout">
+          <div v-if="collectionProgress.total" class="log-progress">
+            <div class="log-progress-count">
+              <strong>已处理 {{ collectionProgress.processed }} / {{ collectionProgress.total }} 项</strong>
+              <span>已写入 {{ collectionProgress.quotes }} 条报价</span>
+            </div>
+            <el-progress :percentage="collectionProgress.percentage" aria-label="采集任务进度"></el-progress>
+            <div class="log-progress-outcomes">
+              <span>更新 {{ collectionProgress.updated }}</span>
+              <span>无报价 {{ collectionProgress.empty }}</span>
+              <span>失败 {{ collectionProgress.failed }}</span>
+              <span>跳过 {{ collectionProgress.skipped }}</span>
+            </div>
+          </div>
+          <div class="log" ref="logContainer">
+            <div v-for="(line, index) in logs" :key="index">{{ line }}</div>
+          </div>
         </div>
       </el-drawer>
-    </div>
+      <el-dialog v-model="cleanupVisible" title="确认清理旧数据" width="min(460px, 94vw)">
+        <p v-if="cleanupPreview">
+          将删除 {{ cleanupPreview.platformName }}中出发日期早于 {{ cleanupPreview.before }} 的 {{ cleanupPreview.count }} 条本地报价。删除后无法恢复。
+        </p>
+        <template #footer>
+          <el-button :disabled="cleanupBusy" @click="cleanupVisible = false">取消</el-button>
+          <el-button type="danger" :loading="cleanupBusy" :disabled="running" @click="confirmCleanup">确认删除</el-button>
+        </template>
+      </el-dialog>
+    </main>
 
     <script>
-      const { createApp, ref, computed, onMounted, nextTick } = Vue
+      const { createApp, ref, computed, watch, onMounted, nextTick } = Vue
 
-      const app = createApp({
+      const collectPage = location.pathname.replace(/\/$/, "") === "/collect"
+      const platforms = [
+        { key: "feizhu", name: "飞猪" },
+        { key: "xiecheng", name: "携程" },
+      ]
+      const cityFields = [
+        { key: "departures", label: "出发城市" },
+        { key: "arrivals", label: "到达城市" },
+      ]
+      const emptyFilters = () => ({ departures: [], arrivals: [], dateRange: null, platform: "", maxPrice: "" })
+      const emptyProgress = (total = 0) => ({ total, updated: 0, empty: 0, failed: 0, skipped: 0, quotes: 0 })
+      const progressPrefix = "[PROGRESS] "
+      const localDate = (date) => [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, "0"),
+        String(date.getDate()).padStart(2, "0"),
+      ].join("-")
+      const defaultDates = () => {
+        const today = new Date()
+        const end = new Date(today)
+        end.setDate(end.getDate() + 13)
+        return [localDate(today), localDate(end)]
+      }
+      const post = async (url, data) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        })
+        if (!response.ok) {
+          const { error } = await response.json().catch(() => ({}))
+          throw new Error(error || "请求失败，请稍后重试")
+        }
+        return response
+      }
+
+      createApp({
         setup() {
-          const rawData = ref([])
-          const loading = ref(true)
-          const refreshing = ref(false)
-          const updateDialogVisible = ref(false)
-          const updateType = ref("") // feizhu | xiecheng
-          const allCityOptions = ref([])
-          const selectedCityKeys = ref([])
-          const cookieText = ref("")
-          const logDrawerVisible = ref(false)
+          const query = ref({ departures: [], arrivals: [], dateRange: defaultDates(), platforms: ["feizhu"] })
+          const filters = ref(emptyFilters())
+          const cityNodes = ref([])
+          const citySearch = ref({ departures: "", arrivals: "" })
+          const cityTrees = {}
+          const rows = ref([])
+          const loadingCities = ref(true)
+          const loadingRows = ref(true)
+          const running = ref(false)
+          const status = ref({ message: "", kind: "" })
+          const reports = ref([])
+          const resultsLink = ref("")
+          const cleanupOptions = ref({ before: localDate(new Date()), platform: "all" })
+          const cleanupBusy = ref(false)
+          const cleanupStatus = ref({ message: "", kind: "" })
+          const cleanupVisible = ref(false)
+          const cleanupPreview = ref(null)
           const logs = ref([])
+          const logVisible = ref(false)
           const logContainer = ref(null)
-          const filters = ref({
-            departcity: "",
-            arrivalcity: "",
-            dateRange: [],
-            platform: "",
-          })
+          const progressByPlatform = ref({})
           const pageSize = ref(20)
           const currentPage = ref(1)
+          const sort = ref({ prop: "price", order: "ascending" })
+          const collator = new Intl.Collator("zh-CN")
 
-          // Fetch data
-          const fetchData = async () => {
-            loading.value = true
+          const routeCount = computed(() => {
+            const { departures, arrivals } = query.value
+            return departures.length * arrivals.length - departures.filter((code) => arrivals.includes(code)).length
+          })
+          const collectionProgress = computed(() => {
+            const totals = emptyProgress()
+            for (const progress of Object.values(progressByPlatform.value)) {
+              for (const key of Object.keys(totals)) totals[key] += progress[key]
+            }
+            const processed = totals.updated + totals.empty + totals.failed + totals.skipped
+            const percentage = totals.total ? Math.floor(100 * processed / totals.total) : 0
+            return { ...totals, processed, percentage }
+          })
+          const treeProps = { disabled: () => running.value }
+          const setCityTree = (key, tree) => { cityTrees[key] = tree }
+          const filterCityTree = (key, value) => cityTrees[key]?.filter(value.trim().toLowerCase())
+          const matchCity = (value, node) =>
+            !value || node.province.includes(value) || node.label.toLowerCase().includes(value)
+          const syncSelection = (key) => { query.value[key] = cityTrees[key].getCheckedKeys(true) }
+          const setSelection = (key, codes) => {
+            cityTrees[key].setCheckedKeys(codes)
+            syncSelection(key)
+          }
+
+          const loadCities = async () => {
+            try {
+              const response = await fetch("/api/city-groups")
+              if (!response.ok) throw new Error("城市列表读取失败")
+              const groups = await response.json()
+              cityNodes.value = groups.map(({ province, cities }) => ({
+                id: "province-" + province,
+                label: province,
+                province,
+                children: Object.entries(cities).map(([code, name]) => ({
+                  id: code,
+                  label: name + " (" + code + ")",
+                  province,
+                })).sort((left, right) => collator.compare(left.label, right.label)),
+              }))
+            } catch (error) {
+              ElementPlus.ElMessage.error("城市列表读取失败")
+            } finally {
+              loadingCities.value = false
+            }
+          }
+
+          const restoreResultFilters = async () => {
+            const params = new URLSearchParams(location.search)
+            if (!params.has("from") || !params.has("to")) return
+            const response = await fetch("/api/cities")
+            if (!response.ok) throw new Error("采集结果的城市筛选读取失败")
+            const cities = await response.json()
+            const names = (key) => params.get(key).split(",").map((code) => cities[code]).filter(Boolean)
+            const dateRange = [params.get("start"), params.get("end")]
+            filters.value = {
+              ...emptyFilters(),
+              departures: names("from"),
+              arrivals: names("to"),
+              dateRange: dateRange.every((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)) ? dateRange : null,
+              platform: platforms.find(({ key }) => key === params.get("platform"))?.name || "",
+            }
+          }
+
+          const loadRows = async () => {
+            loadingRows.value = true
             try {
               const response = await fetch("/api/data")
+              if (!response.ok) throw new Error("本地票价读取失败")
               const data = await response.json()
-              if (data.error) {
-                ElementPlus.ElMessage.error(
-                  "Error fetching data: " + data.error
-                )
-              } else {
-                rawData.value = data
-              }
-            } catch (error) {
-              ElementPlus.ElMessage.error("Network error")
-              console.error(error)
+              if (!Array.isArray(data)) throw new Error("本地票价读取失败")
+              rows.value = data
             } finally {
-              loading.value = false
+              loadingRows.value = false
             }
           }
 
-          const fetchCities = async () => {
-            try {
-              const response = await fetch("/api/cities")
-              const data = await response.json()
-              allCityOptions.value = Object.entries(data).map(
-                ([key, name]) => ({
-                  key,
-                  label: `${name} (${key})`,
-                  disabled: false,
-                })
-              )
-              const defaults = [
-                "CAN",
-                "FUO",
-                "ZUH",
-                "CSX",
-                "CTU",
-                "NDG",
-                "SHE",
-                "HRB",
-                "DQA",
-                "CGQ",
-              ]
-              selectedCityKeys.value = defaults.filter((k) => data[k])
-            } catch (e) {
-              console.error(e)
+          const cityFilters = computed(() => {
+            const options = (key, selected) => Array.from(new Set([
+              ...selected,
+              ...rows.value.map((row) => row[key]),
+            ])).sort(collator.compare)
+            return {
+              departures: options("departcity", filters.value.departures),
+              arrivals: options("arrivalcity", filters.value.arrivals),
             }
+          })
+
+          const filteredRows = computed(() => {
+            const { departures, arrivals, dateRange, platform, maxPrice } = filters.value
+            return rows.value.filter((row) =>
+              (!departures.length || departures.includes(row.departcity)) &&
+              (!arrivals.length || arrivals.includes(row.arrivalcity)) &&
+              (!dateRange?.length || (row.date >= dateRange[0] && row.date <= dateRange[1])) &&
+              (!platform || platform === row.platform) &&
+              (maxPrice === "" || Number(row.price) <= Number(maxPrice))
+            )
+          })
+
+          const minPrice = computed(() => filteredRows.value.reduce(
+            (min, row) => Math.min(min, Number(row.price)), Infinity
+          ))
+          const averagePrice = computed(() => Math.round(
+            filteredRows.value.reduce((sum, row) => sum + Number(row.price), 0) / filteredRows.value.length
+          ))
+
+          const pageRows = computed(() => {
+            const { prop, order } = sort.value
+            const items = [...filteredRows.value]
+            if (order) {
+              items.sort((left, right) => {
+                const difference = prop === "price"
+                  ? Number(left.price) - Number(right.price)
+                  : collator.compare(left[prop], right[prop])
+                return order === "descending" ? -difference : difference
+              })
+            }
+            const offset = (currentPage.value - 1) * pageSize.value
+            return items.slice(offset, offset + pageSize.value)
+          })
+
+          const sortRows = ({ prop, order }) => {
+            sort.value = { prop, order }
+            currentPage.value = 1
           }
 
-          const openUpdateDialog = (type) => {
-            updateType.value = type
-            updateDialogVisible.value = true
+          const resetFilters = () => { filters.value = emptyFilters() }
+          watch([filters, pageSize], () => { currentPage.value = 1 }, { deep: true })
+
+          const readQueryResult = async (response, platform) => {
+            const reader = response.body.getReader()
+            const decoder = new TextDecoder()
+            let remainder = ""
+            let result = null
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              remainder += decoder.decode(value, { stream: true })
+              const events = remainder.split("\n\n")
+              remainder = events.pop()
+              for (const event of events) {
+                if (!event.startsWith("data: ")) continue
+                const line = event.slice(6)
+                if (line.startsWith(progressPrefix)) {
+                  progressByPlatform.value[platform] = JSON.parse(line.slice(progressPrefix.length))
+                  continue
+                }
+                const terminal = line.match(/^\[(DONE|PARTIAL|EMPTY|ERROR)\](?: (.*))?$/)
+                if (terminal) {
+                  result = { code: terminal[1], message: terminal[2] || "采集完成，已更新本地票价。" }
+                }
+                logs.value.push(terminal ? result.message : line)
+              }
+              await nextTick()
+              if (logContainer.value) logContainer.value.scrollTop = logContainer.value.scrollHeight
+            }
+            if (!result) throw new Error("采集连接提前断开")
+            return result
           }
 
-          const startUpdate = async () => {
-            if (selectedCityKeys.value.length === 0) {
-              ElementPlus.ElMessage.warning("请至少选择一个城市")
+          const startCollection = async () => {
+            if (running.value || cleanupBusy.value) return
+            const { departures, arrivals, dateRange, platforms: selected } = query.value
+            if (!routeCount.value || dateRange?.length !== 2 || !selected.length) {
+              status.value = { message: "请选择不同的出发和到达城市、起止日期及至少一个平台。", kind: "error" }
               return
             }
-            const selectedCities = {}
-            allCityOptions.value.forEach((opt) => {
-              if (selectedCityKeys.value.includes(opt.key)) {
-                selectedCities[opt.key] = opt.label.split(" (")[0]
-              }
-            })
-            updateDialogVisible.value = false
-            logDrawerVisible.value = true
-            logs.value = ["开始更新..."]
-            refreshing.value = true
+            const [start_date, end_date] = dateRange
+            running.value = true
+            logs.value = []
+            reports.value = []
+            resultsLink.value = ""
+            progressByPlatform.value = Object.fromEntries(selected.map((key) => [key, emptyProgress(routeCount.value)]))
             try {
-              const response = await fetch("/api/run_script", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  type: updateType.value,
-                  cities: selectedCities,
-                  // cookie: cookieText.value, // Removed
-                }),
-              })
-              const reader = response.body.getReader()
-              const decoder = new TextDecoder()
-              while (true) {
-                const { done, value } = await reader.read()
-                if (done) break
-                const chunk = decoder.decode(value)
-                const lines = chunk.split("\n\n")
-                for (const line of lines) {
-                  if (line.startsWith("data: ")) {
-                    const content = line.substring(6)
-                    if (content === "[DONE]") {
-                      logs.value.push("更新完成！")
-                      ElementPlus.ElMessage.success("数据更新成功！")
-                      await fetchData()
-                    } else if (content.startsWith("[ERROR]")) {
-                      logs.value.push(content)
-                      ElementPlus.ElMessage.error("更新出错")
-                    } else {
-                      logs.value.push(content)
-                    }
-                    if (logContainer.value) {
-                      logContainer.value.scrollTop =
-                        logContainer.value.scrollHeight
-                    }
-                  }
+              for (const platform of platforms.filter(({ key }) => selected.includes(key))) {
+                status.value = { message: "正在采集" + platform.name + "票价…", kind: "" }
+                logs.value.push("开始采集" + platform.name)
+                let result
+                try {
+                  const response = await post("/api/run_script", {
+                    type: platform.key, departures, arrivals, start_date, end_date,
+                  })
+                  result = await readQueryResult(response, platform.key)
+                } catch (error) {
+                  logs.value.push(error.message)
+                  result = { code: "ERROR", message: error.message }
                 }
+                reports.value.push({ platform: platform.name, ...result })
+              }
+              const gotResults = reports.value.some(({ code }) => code !== "ERROR")
+              const allDone = reports.value.every(({ code }) => code === "DONE")
+              const summary = gotResults ? "本次采集已结束。" : "采集失败，详情见各平台日志。"
+              status.value = {
+                message: reports.value.length === 1 ? reports.value[0].message : summary,
+                kind: allDone ? "success" : gotResults ? "" : "error",
+              }
+              if (gotResults) {
+                const params = new URLSearchParams({
+                  from: departures.join(","), to: arrivals.join(","), start: start_date, end: end_date,
+                })
+                if (selected.length === 1) params.set("platform", selected[0])
+                resultsLink.value = "/?" + params.toString()
+              }
+            } finally {
+              running.value = false
+            }
+          }
+
+          const previewCleanup = async () => {
+            if (cleanupBusy.value || running.value) return
+            cleanupBusy.value = true
+            cleanupStatus.value = { message: "", kind: "" }
+            try {
+              const { before, platform } = cleanupOptions.value
+              const response = await post("/api/cleanup/preview", { before, platform })
+              const { count } = await response.json()
+              if (count) {
+                const platformName = platforms.find(({ key }) => key === platform)?.name || "全部平台"
+                cleanupPreview.value = { before, platform, count, platformName }
+                cleanupVisible.value = true
+              } else {
+                cleanupStatus.value = { message: "没有符合条件的旧报价。", kind: "" }
               }
             } catch (error) {
-              logs.value.push("网络错误: " + error.message)
+              cleanupStatus.value = { message: error.message, kind: "error" }
             } finally {
-              refreshing.value = false
+              cleanupBusy.value = false
+            }
+          }
+
+          const confirmCleanup = async () => {
+            if (cleanupBusy.value || running.value || !cleanupPreview.value) return
+            cleanupBusy.value = true
+            try {
+              const { before, platform, count } = cleanupPreview.value
+              const response = await post("/api/cleanup", { before, platform, expected_count: count })
+              const { deleted } = await response.json()
+              cleanupStatus.value = { message: "已删除 " + deleted + " 条旧报价。", kind: "success" }
+            } catch (error) {
+              cleanupStatus.value = { message: error.message, kind: "error" }
+            } finally {
+              cleanupVisible.value = false
+              cleanupPreview.value = null
+              cleanupBusy.value = false
             }
           }
 
           onMounted(() => {
-            fetchData()
-            fetchCities()
-          })
-
-          // Computed: Unique values for filters
-          const uniqueDepartCities = computed(() =>
-            [...new Set(rawData.value.map((item) => item.departcity))].sort()
-          )
-          const uniqueArrivalCities = computed(() =>
-            [...new Set(rawData.value.map((item) => item.arrivalcity))].sort()
-          )
-          const uniquePlatforms = computed(() =>
-            [...new Set(rawData.value.map((item) => item.platform))].sort()
-          )
-
-          // Computed: Filtered Data
-          const filteredData = computed(() => {
-            return rawData.value.filter((item) => {
-              const matchDepart =
-                !filters.value.departcity ||
-                item.departcity === filters.value.departcity
-              const matchArrival =
-                !filters.value.arrivalcity ||
-                item.arrivalcity === filters.value.arrivalcity
-              const matchPlatform =
-                !filters.value.platform ||
-                item.platform === filters.value.platform
-
-              let matchDate = true
-              if (
-                filters.value.dateRange &&
-                filters.value.dateRange.length === 2
-              ) {
-                const date = item.date
-                const start = filters.value.dateRange[0]
-                const end = filters.value.dateRange[1]
-                matchDate = date >= start && date <= end
-              }
-
-              return matchDepart && matchArrival && matchPlatform && matchDate
-            })
-          })
-
-          // Computed: Pagination
-          const paginatedData = computed(() => {
-            const start = (currentPage.value - 1) * pageSize.value
-            const end = start + pageSize.value
-            return filteredData.value.slice(start, end)
-          })
-
-          // Computed: Stats
-          const minPrice = computed(() => {
-            if (filteredData.value.length === 0) return 0
-            return Math.min(...filteredData.value.map((d) => d.price))
-          })
-
-          const avgPrice = computed(() => {
-            if (filteredData.value.length === 0) return 0
-            const total = filteredData.value.reduce(
-              (sum, d) => sum + d.price,
-              0
-            )
-            return Math.floor(total / filteredData.value.length)
-          })
-
-          const resetFilters = () => {
-            filters.value = {
-              departcity: "",
-              arrivalcity: "",
-              dateRange: [],
-              platform: "",
+            if (collectPage) {
+              loadCities()
+            } else {
+              loadRows().catch(() => ElementPlus.ElMessage.error("本地票价读取失败"))
+              restoreResultFilters().catch((error) => ElementPlus.ElMessage.error(error.message))
             }
-          }
+          })
 
           return {
-            rawData,
-            loading,
-            filters,
-            uniqueDepartCities,
-            uniqueArrivalCities,
-            uniquePlatforms,
-            filteredData,
-            paginatedData,
-            pageSize,
-            currentPage,
-            minPrice,
-            avgPrice,
-            resetFilters,
-            refreshing,
-            openUpdateDialog,
-            startUpdate,
-            updateDialogVisible,
-            updateType,
-            allCityOptions,
-            selectedCityKeys,
-            cookieText,
-            logDrawerVisible,
-            logs,
-            logContainer,
+            collectPage, cityFields, platforms, query, cityNodes, citySearch, routeCount, loadingCities,
+            treeProps, setCityTree, filterCityTree, matchCity, syncSelection, setSelection,
+            running, status, reports, resultsLink, startCollection, cleanupOptions, cleanupBusy,
+            cleanupStatus, cleanupVisible, cleanupPreview, previewCleanup, confirmCleanup,
+            filters, cityFilters, filteredRows, pageRows, loadingRows, resetFilters,
+            minPrice, averagePrice, currentPage, pageSize, sortRows, logs, logVisible, logContainer, collectionProgress,
           }
         },
-      })
-
-      app.use(ElementPlus)
-      app.mount("#app")
+      }).use(ElementPlus).mount("#app")
     </script>
   </body>
 </html>

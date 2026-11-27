@@ -26,6 +26,58 @@ city = {"SZX":"深圳","HRB":"哈尔滨"}
 
 
 city_value = list(city.items())
+
+# 按项目已有城市代码分组，保留各平台采集使用的代码。
+province_codes = {
+    "北京": "BJS",
+    "天津": "TSN",
+    "上海": "SHA",
+    "重庆": "CKG JIQ WXN",
+    "河北": "BPE CDE HDG SJW TVS ZQZ",
+    "山西": "CIH DAT LFQ LLV TYN YCU",
+    "内蒙古": "AXF BAV CIF DSN EJN ERL HET HLD HLH NZH RHT RLK TGO WUA XIL YIE",
+    "辽宁": "AOG CHG DDG DLC JNZ SHE",
+    "吉林": "CGQ DBC NBS YNJ",
+    "黑龙江": "DQA FYJ HEK HRB JGD JMU JSJ JXA LDS MDG NDG OHE",
+    "江苏": "CZX HIA LYG NKG NTG WUX XUZ YNZ YTY",
+    "浙江": "HGH HSN HYN JUZ NGB WNZ YIW",
+    "安徽": "AQG FUG HFE JUH TXN",
+    "福建": "FOC JJN LCX WUS XMN",
+    "江西": "JDZ JGS JIU KHN KOW YIC",
+    "山东": "DOY JNG LYI RIZ TAO TNA WEF WEH YNT",
+    "河南": "CGO LYA NNY",
+    "湖北": "ENH HPG WUH XFN YIH",
+    "湖南": "CGD CSX DYG HJJ LLF",
+    "广东": "CAN FUO HUZ MXZ SWA SZX ZHA ZUH",
+    "广西": "AEB BHY KWL LZH NNG WUZ",
+    "海南": "HAK SYX",
+    "四川": "CTU DAX DCY GYS JZH KGT LZO MIG NAO PZI XIC YBP",
+    "贵州": "ACX AVA BFJ HZH KJH KWE LLB LPF TEN WMT ZYI",
+    "云南": "BSD CWJ DIG DLU JHG JMJ KMG LJG LNJ LUM NLH SYM TCZ WNH ZAT",
+    "西藏": "BPX LXA LZY NGQ RKZ",
+    "陕西": "ENY HZG SIA UYN",
+    "甘肃": "DNH IQN JGN JIC LHW THQ YZY",
+    "青海": "GOQ XNN YUS",
+    "宁夏": "GYU INC ZHY",
+    "新疆": "AAT AKU BPL HMI HTN IQM KCA KHG KJI KRL KRY TCG TLQ URC YIN",
+    "香港": "HKG",
+    "澳门": "MFM",
+    "台湾": "CYI KNH MFK",
+}
+
+
+def grouped_cities():
+    groups = [
+        {"province": province, "cities": {code: all_cities[code] for code in codes.split()}}
+        for province, codes in province_codes.items()
+    ]
+    grouped_codes = {code for group in groups for code in group["cities"]}
+    ungrouped = {code: name for code, name in all_cities.items() if code not in grouped_codes}
+    if ungrouped:
+        groups.append({"province": "其他地区", "cities": ungrouped})
+    return groups
+
+
 def city_name():
         city_name = []
         for key in city:
