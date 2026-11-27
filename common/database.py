@@ -1,5 +1,5 @@
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 
 def save_prices(db_path, rows):
@@ -22,10 +22,12 @@ def save_prices(db_path, rows):
         )
 
 
-def cleanup_prices(db_paths, before, expected_count=None):
+@contextmanager
+def _price_tables(db_paths, *, write=False):
     paths = [path for path in db_paths if path.is_file()]
     if not paths:
-        return 0, False
+        yield None, []
+        return
 
     with closing(sqlite3.connect(paths[0])) as conn, conn:
         schemas = ['main']
@@ -34,8 +36,7 @@ def cleanup_prices(db_paths, before, expected_count=None):
             conn.execute(f'ATTACH DATABASE ? AS {schema}', (str(path),))
             schemas.append(schema)
 
-        deleting = expected_count is not None
-        conn.execute('BEGIN IMMEDIATE' if deleting else 'BEGIN')
+        conn.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         tables = [
             f'{schema}.air_info'
             for schema in schemas
@@ -43,15 +44,35 @@ def cleanup_prices(db_paths, before, expected_count=None):
                 f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = 'air_info'"
             ).fetchone()
         ]
+        yield conn, tables
+
+
+def price_date_range(db_paths):
+    with _price_tables(db_paths) as (conn, tables):
+        ranges = [
+            conn.execute(f'SELECT MIN(date), MAX(date) FROM {table}').fetchone()
+            for table in tables
+        ]
+    first = min((start for start, _ in ranges if start is not None), default=None)
+    last = max((end for _, end in ranges if end is not None), default=None)
+    return first, last
+
+
+def cleanup_prices(db_paths, before=None, expected_count=None, *, start_date=None, end_date=None):
+    condition, dates = ('date < ?', (before,)) if before is not None else (
+        'date BETWEEN ? AND ?', (start_date, end_date)
+    )
+    deleting = expected_count is not None
+    with _price_tables(db_paths, write=deleting) as (conn, tables):
         count = sum(
-            conn.execute(f"SELECT COUNT(*) FROM {table} WHERE date < ?", (before,)).fetchone()[0]
+            conn.execute(f'SELECT COUNT(*) FROM {table} WHERE {condition}', dates).fetchone()[0]
             for table in tables
         )
         if not deleting or count != expected_count:
             return count, False
 
         for table in tables:
-            conn.execute(f"DELETE FROM {table} WHERE date < ?", (before,))
+            conn.execute(f'DELETE FROM {table} WHERE {condition}', dates)
         return count, True
 
 '''写一个类打包成库，通用于储存信息的sqlite'''

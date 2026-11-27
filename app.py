@@ -6,7 +6,7 @@ import sys
 import json
 from pathlib import Path
 import common.city_code
-from common.database import cleanup_prices
+from common.database import cleanup_prices, price_date_range
 from common.query import COLLECTION_STOPPED_PREFIX, selected_routes, validate_date_range
 
 app = Flask(__name__)
@@ -56,6 +56,27 @@ def get_city_groups():
     return jsonify(common.city_code.grouped_cities())
 
 
+def cleanup_db_paths(platform):
+    if platform == 'all':
+        return [BASE_DIR / f'{key}_info.sqlite' for key in PLATFORMS]
+    if platform in PLATFORMS:
+        return [BASE_DIR / f'{platform}_info.sqlite']
+    raise ValueError('请选择要清理的数据平台')
+
+
+@app.get('/api/cleanup/date-range')
+def cleanup_date_range():
+    try:
+        db_paths = cleanup_db_paths(request.args.get('platform', 'all'))
+        start_date, end_date = price_date_range(db_paths)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except sqlite3.Error:
+        app.logger.exception('Unable to read the locally stored price date range')
+        return jsonify({"error": "无法读取本地报价日期范围，请稍后重试"}), 503
+    return jsonify({"start_date": start_date, "end_date": end_date})
+
+
 @app.post('/api/cleanup/preview')
 @app.post('/api/cleanup')
 def cleanup():
@@ -63,17 +84,20 @@ def cleanup():
     if not isinstance(data, dict):
         return jsonify({"error": "请求必须是 JSON 对象"}), 400
 
-    platform = data.get('platform')
-    if not isinstance(platform, str) or (platform != 'all' and platform not in PLATFORMS):
-        return jsonify({"error": "请选择要清理的数据平台"}), 400
-
-    before = data.get('before')
     try:
-        if before is None:
-            raise ValueError()
-        validate_date_range(before, before)
-    except ValueError:
-        return jsonify({"error": "请选择有效的清理日期"}), 400
+        db_paths = cleanup_db_paths(data.get('platform'))
+        before = data.get('before')
+        start_date, end_date = data.get('start_date'), data.get('end_date')
+        if before is not None:
+            if start_date is not None or end_date is not None:
+                raise ValueError('请指定一种清理日期范围')
+            validate_date_range(before, before)
+        else:
+            if start_date is None or end_date is None:
+                raise ValueError('请选择清理的起止日期')
+            validate_date_range(start_date, end_date)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
 
     expected_count = None
     if request.path == '/api/cleanup':
@@ -81,10 +105,10 @@ def cleanup():
         if type(expected_count) is not int or expected_count < 1:
             return jsonify({"error": "请先预览需要清理的记录"}), 400
 
-    platforms = PLATFORMS if platform == 'all' else [platform]
-    db_paths = [BASE_DIR / f'{key}_info.sqlite' for key in platforms]
     try:
-        count, deleted = cleanup_prices(db_paths, before, expected_count)
+        count, deleted = cleanup_prices(
+            db_paths, before, expected_count, start_date=start_date, end_date=end_date
+        )
     except sqlite3.Error:
         app.logger.exception('Unable to clean up locally stored prices')
         return jsonify({"error": "无法访问本地数据库，请稍后重试"}), 503

@@ -64,8 +64,10 @@
       .city-hint { margin: 0; color: #5e6777; }
       .job-reports { margin: 8px 0 0; padding-left: 20px; color: #46546a; }
       .cleanup-form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin-top: 12px; }
-      .cleanup-form .el-form-item { margin-bottom: 0; }
+      .cleanup-form .el-form-item { min-width: 0; margin-bottom: 0; }
       .cleanup-form .el-select { width: 160px; }
+      .cleanup-form .el-date-editor { width: 320px; max-width: 100%; box-sizing: border-box; }
+      .cleanup-range-hint { margin: 10px 0 0; color: #5e6777; }
       .results-link { color: #1654a5; }
       .filter-grid {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(240px, 1.35fr) minmax(94px, .65fr) minmax(106px, .7fr);
@@ -196,22 +198,36 @@
 
       <section v-if="collectPage" class="panel" aria-labelledby="cleanup-heading">
         <div class="section-heading"><h2 id="cleanup-heading">清理旧数据</h2></div>
-        <p class="city-hint">按航班的出发日期清理本地报价。所选日期当天的记录会保留。</p>
         <el-form class="cleanup-form" label-position="top" @submit.prevent="previewCleanup">
-          <el-form-item label="清理早于此日期的报价">
-            <el-date-picker
-              v-model="cleanupOptions.before" type="date" value-format="YYYY-MM-DD"
-              :disabled="cleanupBusy" :clearable="false"
-            ></el-date-picker>
-          </el-form-item>
           <el-form-item label="清理平台">
             <el-select v-model="cleanupOptions.platform" :disabled="cleanupBusy">
               <el-option label="全部平台" value="all"></el-option>
               <el-option v-for="platform in platforms" :key="platform.key" :label="platform.name" :value="platform.key"></el-option>
             </el-select>
           </el-form-item>
-          <el-button native-type="submit" :loading="cleanupBusy" :disabled="running">预览清理</el-button>
+          <el-form-item label="出发日期范围">
+            <el-date-picker
+              v-model="cleanupOptions.dateRange" type="daterange" value-format="YYYY-MM-DD"
+              range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期"
+              :disabled="cleanupBusy || loadingCleanupBounds || !cleanupBounds"
+              :disabled-date="cleanupDateDisabled" :clearable="false" unlink-panels
+            ></el-date-picker>
+          </el-form-item>
+          <el-button
+            link type="primary" :disabled="cleanupBusy || loadingCleanupBounds || !cleanupBounds"
+            @click="cleanupOptions.dateRange = [...cleanupBounds]"
+          >全部日期</el-button>
+          <el-button
+            native-type="submit" :loading="cleanupBusy"
+            :disabled="running || loadingCleanupBounds || !cleanupRangeValid"
+          >预览清理</el-button>
         </el-form>
+        <p v-if="loadingCleanupBounds" class="cleanup-range-hint">正在读取本地报价日期…</p>
+        <p v-else-if="cleanupBoundsError" class="query-status error" role="status">{{ cleanupBoundsError }}</p>
+        <p v-else-if="cleanupBounds" class="cleanup-range-hint">
+          可清理的出发日期为 {{ cleanupBounds[0] }} 至 {{ cleanupBounds[1] }}，包含起止日期。
+        </p>
+        <p v-else class="cleanup-range-hint">所选平台暂无可清理的报价。</p>
         <p v-if="cleanupStatus.message" :class="['query-status', cleanupStatus.kind]" role="status">{{ cleanupStatus.message }}</p>
       </section>
 
@@ -310,7 +326,8 @@
       </el-drawer>
       <el-dialog v-model="cleanupVisible" title="确认清理旧数据" width="min(460px, 94vw)">
         <p v-if="cleanupPreview">
-          将删除 {{ cleanupPreview.platformName }}中出发日期早于 {{ cleanupPreview.before }} 的 {{ cleanupPreview.count }} 条本地报价。删除后无法恢复。
+          将删除 {{ cleanupPreview.platformName }}在 {{ cleanupPreview.start_date }} 至 {{ cleanupPreview.end_date }} 的
+          {{ cleanupPreview.count }} 条本地报价，包含起止日期。删除后无法恢复。
         </p>
         <template #footer>
           <el-button :disabled="cleanupBusy" @click="cleanupVisible = false">取消</el-button>
@@ -372,11 +389,15 @@
           const status = ref({ message: "", kind: "" })
           const reports = ref([])
           const resultsLink = ref("")
-          const cleanupOptions = ref({ before: localDate(new Date()), platform: "all" })
+          const cleanupOptions = ref({ dateRange: null, platform: "all" })
+          const cleanupBounds = ref(null)
+          const loadingCleanupBounds = ref(true)
+          const cleanupBoundsError = ref("")
           const cleanupBusy = ref(false)
           const cleanupStatus = ref({ message: "", kind: "" })
           const cleanupVisible = ref(false)
           const cleanupPreview = ref(null)
+          let cleanupBoundsRequest = 0
           const logs = ref([])
           const logVisible = ref(false)
           const logContainer = ref(null)
@@ -590,23 +611,73 @@
               }
             } finally {
               running.value = false
+              loadCleanupBounds()
             }
           }
 
+          const cleanupRangeValid = computed(() => {
+            const range = cleanupOptions.value.dateRange
+            const bounds = cleanupBounds.value
+            return Boolean(range?.length === 2 && bounds &&
+              bounds[0] <= range[0] && range[0] <= range[1] && range[1] <= bounds[1])
+          })
+
+          const cleanupDateDisabled = (date) => {
+            const day = localDate(date)
+            const bounds = cleanupBounds.value
+            return !bounds || day < bounds[0] || day > bounds[1]
+          }
+
+          const loadCleanupBounds = async (resetSelection = false) => {
+            const requestId = ++cleanupBoundsRequest
+            loadingCleanupBounds.value = true
+            cleanupBoundsError.value = ""
+            try {
+              const params = new URLSearchParams({ platform: cleanupOptions.value.platform })
+              const response = await fetch("/api/cleanup/date-range?" + params, { cache: "no-store" })
+              if (!response.ok) throw new Error("无法读取本地报价日期范围，请稍后重试")
+              const { start_date, end_date } = await response.json()
+              if (requestId !== cleanupBoundsRequest) return
+              const selected = cleanupOptions.value.dateRange
+              const previousBounds = cleanupBounds.value
+              const selectedAll = selected && previousBounds &&
+                selected[0] === previousBounds[0] && selected[1] === previousBounds[1]
+              cleanupBounds.value = start_date && end_date ? [start_date, end_date] : null
+              if (resetSelection || !previousBounds || selectedAll) {
+                cleanupOptions.value.dateRange = cleanupBounds.value ? [...cleanupBounds.value] : null
+              } else if (!cleanupRangeValid.value) {
+                cleanupOptions.value.dateRange = null
+              }
+            } catch (error) {
+              if (requestId !== cleanupBoundsRequest) return
+              cleanupBounds.value = null
+              cleanupOptions.value.dateRange = null
+              cleanupBoundsError.value = error.message
+            } finally {
+              if (requestId === cleanupBoundsRequest) loadingCleanupBounds.value = false
+            }
+          }
+
+          watch(() => cleanupOptions.value.platform, () => {
+            cleanupStatus.value = { message: "", kind: "" }
+            loadCleanupBounds(true)
+          })
+
           const previewCleanup = async () => {
-            if (cleanupBusy.value || running.value) return
+            if (cleanupBusy.value || running.value || loadingCleanupBounds.value || !cleanupRangeValid.value) return
             cleanupBusy.value = true
             cleanupStatus.value = { message: "", kind: "" }
             try {
-              const { before, platform } = cleanupOptions.value
-              const response = await post("/api/cleanup/preview", { before, platform })
+              const { dateRange: [start_date, end_date], platform } = cleanupOptions.value
+              const scope = { platform, start_date, end_date }
+              const response = await post("/api/cleanup/preview", scope)
               const { count } = await response.json()
               if (count) {
                 const platformName = platforms.find(({ key }) => key === platform)?.name || "全部平台"
-                cleanupPreview.value = { before, platform, count, platformName }
+                cleanupPreview.value = { ...scope, count, platformName }
                 cleanupVisible.value = true
               } else {
-                cleanupStatus.value = { message: "没有符合条件的旧报价。", kind: "" }
+                cleanupStatus.value = { message: "所选日期内暂无报价。", kind: "" }
               }
             } catch (error) {
               cleanupStatus.value = { message: error.message, kind: "error" }
@@ -619,10 +690,11 @@
             if (cleanupBusy.value || running.value || !cleanupPreview.value) return
             cleanupBusy.value = true
             try {
-              const { before, platform, count } = cleanupPreview.value
-              const response = await post("/api/cleanup", { before, platform, expected_count: count })
+              const { start_date, end_date, platform, count } = cleanupPreview.value
+              const response = await post("/api/cleanup", { start_date, end_date, platform, expected_count: count })
               const { deleted } = await response.json()
               cleanupStatus.value = { message: "已删除 " + deleted + " 条旧报价。", kind: "success" }
+              await loadCleanupBounds(true)
             } catch (error) {
               cleanupStatus.value = { message: error.message, kind: "error" }
             } finally {
@@ -635,6 +707,7 @@
           onMounted(() => {
             if (collectPage) {
               loadCities()
+              loadCleanupBounds(true)
             } else {
               loadRows().catch(() => ElementPlus.ElMessage.error("本地票价读取失败"))
               restoreResultFilters().catch((error) => ElementPlus.ElMessage.error(error.message))
@@ -645,6 +718,7 @@
             collectPage, cityFields, platforms, query, cityNodes, citySearch, routeCount, loadingCities,
             treeProps, setCityTree, filterCityTree, matchCity, syncSelection, setSelection,
             running, status, reports, resultsLink, startCollection, cleanupOptions, cleanupBusy,
+            cleanupBounds, loadingCleanupBounds, cleanupBoundsError, cleanupRangeValid, cleanupDateDisabled,
             cleanupStatus, cleanupVisible, cleanupPreview, previewCleanup, confirmCleanup,
             filters, cityFilters, filteredRows, pageRows, loadingRows, resetFilters,
             minPrice, averagePrice, currentPage, pageSize, sortRows, logs, logVisible, logContainer, collectionProgress,
