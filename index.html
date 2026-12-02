@@ -180,12 +180,21 @@
                 <el-checkbox v-for="platform in platforms" :key="platform.key" :value="platform.key">{{ platform.name }}</el-checkbox>
               </el-checkbox-group>
             </el-form-item>
+            <el-form-item label="采集内容">
+              <el-select v-model="query.mode" :disabled="running">
+                <el-option label="航班方案（含时间、中转信息）" value="details"></el-option>
+                <el-option label="低价日历（无法判断中转）" value="calendar"></el-option>
+              </el-select>
+            </el-form-item>
           </div>
+          <p v-if="query.mode === 'details'" class="city-hint" style="margin-top:12px">
+            每条航线每天查询一次，将打开采集浏览器；如提示登录或验证，请在该窗口完成。<span v-if="query.platforms.includes('xiecheng')">携程最多使用 3 个窗口同时采集，每隔 1 秒启动一项查询。</span>当前详情接口支持内地航线，港澳台可选择低价日历。携程详情仍需登录后的实际验证。
+          </p>
           <div class="query-actions">
             <el-button type="primary" native-type="submit" :loading="running" :disabled="loadingCities || cleanupBusy">
               开始采集
             </el-button>
-            <span class="route-count">{{ routeCount }} 条单程航线<span v-if="query.platforms.length > 1"> · {{ query.platforms.length }} 个平台</span></span>
+            <span class="route-count">{{ routeCount }} 条单程航线 · {{ tasksPerPlatform }} 项/平台<span v-if="query.platforms.length > 1"> · {{ query.platforms.length }} 个平台</span></span>
             <el-button v-if="logs.length" link type="primary" @click="logVisible = true">查看采集日志</el-button>
             <a v-if="resultsLink" :href="resultsLink" class="results-link">查看本次结果</a>
           </div>
@@ -269,7 +278,37 @@
           <el-form-item label="最高票价（元）">
             <el-input v-model="filters.maxPrice" type="number" placeholder="不限" min="0" clearable></el-input>
           </el-form-item>
+          <el-form-item label="航班类型">
+            <el-select v-model="filters.flightTypes" multiple clearable placeholder="全部（含未知）">
+              <el-option v-for="(label, key) in flightTypes" :key="key" :label="label" :value="key"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="中转城市">
+            <el-select v-model="filters.transferCity" filterable clearable placeholder="全部">
+              <el-option v-for="city in transferCities" :key="city" :label="city" :value="city"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="每次中转最多等待（小时）">
+            <el-input v-model="filters.maxWaitHours" type="number" min="0" placeholder="不限" clearable></el-input>
+          </el-form-item>
+          <el-form-item label="最多中转次数">
+            <el-select v-model="filters.maxTransfers" clearable placeholder="不限">
+              <el-option label="不换乘" :value="0"></el-option>
+              <el-option label="1 次" :value="1"></el-option>
+              <el-option label="2 次" :value="2"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="报价来源">
+            <el-select v-model="filters.source" clearable placeholder="全部">
+              <el-option label="航班方案" value="details"></el-option>
+              <el-option label="日历参考价" value="calendar"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="过夜中转">
+            <el-checkbox v-model="filters.noOvernight">排除过夜中转</el-checkbox>
+          </el-form-item>
         </el-form>
+        <p class="city-hint" style="margin-bottom:12px">日历参考价和旧数据的航班类型为“未知”。设置中转时长、次数或排除过夜时，无法判断的记录不会列入结果。票价口径见每条报价，展开可查看各段时间。</p>
 
         <dl class="stats">
           <div><dt>记录</dt><dd>{{ filteredRows.length }} 条</dd></div>
@@ -284,11 +323,49 @@
           empty-text="没有符合条件的已保存报价"
           stripe
         >
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <div style="padding:12px 24px">
+                <template v-if="row.segments?.length">
+                  <p v-for="(segment, index) in row.segments" :key="index">
+                    {{ index + 1 }}. {{ segment.flight_no }} · {{ segment.departure_time }}
+                    {{ segment.departure_airport_name }} {{ segment.departure_terminal }} →
+                    {{ segment.arrival_time }} {{ segment.arrival_airport_name }} {{ segment.arrival_terminal }}
+                    <span v-if="segment.stop_count"> · 经停 {{ segment.stop_count }} 次<span v-if="segment.stop_cities?.length">（{{ segment.stop_cities.join('、') }}）</span></span>
+                  </p>
+                  <p v-for="(connection, index) in row.connections" :key="'c' + index">
+                    {{ connection.city }}中转 · 等待 {{ durationLabel(connection.wait_minutes) }}
+                    <strong v-if="connection.overnight"> · 过夜</strong>
+                    <span v-if="connection.arrival_airport !== connection.departure_airport"> · 需要换机场</span>
+                  </p>
+                  <p>全程 {{ durationLabel(row.duration_minutes) }} · {{ row.price_basis }}<span v-if="row.tax != null"> · 另计税费 ¥{{ row.tax }}</span> · 采集于 {{ collectedLabel(row.collected_at) }}</p>
+                </template>
+                <p v-else>这条记录来自低价日历，没有可用的航班时间和中转详情。请重新采集“航班方案”。</p>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column prop="departcity" label="出发城市" sortable="custom" min-width="118"></el-table-column>
           <el-table-column prop="arrivalcity" label="到达城市" sortable="custom" min-width="118"></el-table-column>
           <el-table-column prop="date" label="出发日期" sortable="custom" min-width="134"></el-table-column>
+          <el-table-column label="航班 / 起降时间" min-width="210">
+            <template #default="{ row }">
+              <div>{{ row.flight_numbers || '—' }}</div>
+              <div>{{ row.departure_time || '时间未知' }}</div>
+              <div v-if="row.arrival_time">→ {{ row.arrival_time }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="航班类型 / 中转" min-width="175">
+            <template #default="{ row }">
+              <el-tag :type="row.flight_type === 'unknown' ? 'info' : row.flight_type === 'nonstop' ? 'success' : 'warning'">{{ flightTypes[row.flight_type] || '未知' }}</el-tag>
+              <div v-if="row.transfer_cities?.length">{{ row.transfer_cities.join('、') }} · {{ row.transfer_count }} 次</div>
+              <div v-if="row.transfer_count">最长等待 {{ durationLabel(row.max_wait_minutes) }}<span v-if="row.overnight_transfer"> · 过夜</span></div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="duration_minutes" label="总耗时" sortable="custom" min-width="115">
+            <template #default="{ row }">{{ durationLabel(row.duration_minutes) }}</template>
+          </el-table-column>
           <el-table-column prop="price" label="票价" sortable="custom" min-width="104">
-            <template #default="{ row }"><span class="price">¥{{ row.price }}</span></template>
+            <template #default="{ row }"><span class="price">¥{{ row.price }}</span><div style="font-size:12px">{{ row.source === 'calendar' ? '日历参考价' : row.price_basis }}</div></template>
           </el-table-column>
           <el-table-column prop="platform" label="平台" sortable="custom" min-width="93"></el-table-column>
         </el-table>
@@ -348,7 +425,19 @@
         { key: "departures", label: "出发城市" },
         { key: "arrivals", label: "到达城市" },
       ]
-      const emptyFilters = () => ({ departures: [], arrivals: [], dateRange: null, platform: "", maxPrice: "" })
+      const flightTypes = { nonstop: "直飞", stopover: "经停", transfer: "中转", unknown: "未知" }
+      const emptyFilters = () => ({ departures: [], arrivals: [], dateRange: null, platform: "", maxPrice: "",
+        flightTypes: [], transferCity: "", maxWaitHours: "", maxTransfers: "", noOvernight: false, source: "" })
+      const hasLimit = (value) => value !== "" && value != null
+      const matchesFlightFilters = (row, filters) =>
+        (!filters.flightTypes.length || filters.flightTypes.includes(row.flight_type || "unknown")) &&
+        (!filters.source || filters.source === row.source) &&
+        (!filters.transferCity || row.transfer_cities?.includes(filters.transferCity)) &&
+        (!hasLimit(filters.maxWaitHours) || (row.max_wait_minutes != null && row.max_wait_minutes <= Number(filters.maxWaitHours) * 60)) &&
+        (!hasLimit(filters.maxTransfers) || (row.transfer_count != null && row.transfer_count <= Number(filters.maxTransfers))) &&
+        (!filters.noOvernight || row.overnight_transfer === false)
+      const durationLabel = (minutes) => minutes == null ? "未知" : `${Math.floor(minutes / 60)}小时${minutes % 60}分`
+      const collectedLabel = (value) => value ? new Date(value).toLocaleString("zh-CN") : "未知"
       const emptyProgress = (total = 0) => ({ total, updated: 0, empty: 0, failed: 0, skipped: 0, quotes: 0 })
       const progressPrefix = "[PROGRESS] "
       const localDate = (date) => [
@@ -377,7 +466,7 @@
 
       createApp({
         setup() {
-          const query = ref({ departures: [], arrivals: [], dateRange: defaultDates(), platforms: ["feizhu"] })
+          const query = ref({ departures: [], arrivals: [], dateRange: defaultDates(), platforms: ["feizhu"], mode: "details" })
           const filters = ref(emptyFilters())
           const cityNodes = ref([])
           const citySearch = ref({ departures: "", arrivals: "" })
@@ -410,6 +499,11 @@
           const routeCount = computed(() => {
             const { departures, arrivals } = query.value
             return departures.length * arrivals.length - departures.filter((code) => arrivals.includes(code)).length
+          })
+          const tasksPerPlatform = computed(() => {
+            const range = query.value.dateRange
+            const days = range?.length === 2 ? Math.round((Date.parse(range[1]) - Date.parse(range[0])) / 86400000) + 1 : 0
+            return routeCount.value * (query.value.mode === "details" ? days : 1)
           })
           const collectionProgress = computed(() => {
             const totals = emptyProgress()
@@ -467,6 +561,7 @@
               arrivals: names("to"),
               dateRange: dateRange.every((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)) ? dateRange : null,
               platform: platforms.find(({ key }) => key === params.get("platform"))?.name || "",
+              source: ["calendar", "details"].includes(params.get("source")) ? params.get("source") : "",
             }
           }
 
@@ -494,6 +589,7 @@
             }
           })
 
+          const transferCities = computed(() => [...new Set(rows.value.flatMap((row) => row.transfer_cities || []))].sort(collator.compare))
           const filteredRows = computed(() => {
             const { departures, arrivals, dateRange, platform, maxPrice } = filters.value
             return rows.value.filter((row) =>
@@ -501,7 +597,7 @@
               (!arrivals.length || arrivals.includes(row.arrivalcity)) &&
               (!dateRange?.length || (row.date >= dateRange[0] && row.date <= dateRange[1])) &&
               (!platform || platform === row.platform) &&
-              (maxPrice === "" || Number(row.price) <= Number(maxPrice))
+              (maxPrice === "" || Number(row.price) <= Number(maxPrice)) && matchesFlightFilters(row, filters.value)
             )
           })
 
@@ -517,8 +613,9 @@
             const items = [...filteredRows.value]
             if (order) {
               items.sort((left, right) => {
-                const difference = prop === "price"
-                  ? Number(left.price) - Number(right.price)
+                if (left[prop] == null || right[prop] == null) return left[prop] == null ? (right[prop] == null ? 0 : 1) : -1
+                const difference = ["price", "duration_minutes"].includes(prop)
+                  ? Number(left[prop]) - Number(right[prop])
                   : collator.compare(left[prop], right[prop])
                 return order === "descending" ? -difference : difference
               })
@@ -568,7 +665,7 @@
 
           const startCollection = async () => {
             if (running.value || cleanupBusy.value) return
-            const { departures, arrivals, dateRange, platforms: selected } = query.value
+            const { departures, arrivals, dateRange, platforms: selected, mode } = query.value
             if (!routeCount.value || dateRange?.length !== 2 || !selected.length) {
               status.value = { message: "请选择不同的出发和到达城市、起止日期及至少一个平台。", kind: "error" }
               return
@@ -578,7 +675,7 @@
             logs.value = []
             reports.value = []
             resultsLink.value = ""
-            progressByPlatform.value = Object.fromEntries(selected.map((key) => [key, emptyProgress(routeCount.value)]))
+            progressByPlatform.value = Object.fromEntries(selected.map((key) => [key, emptyProgress(tasksPerPlatform.value)]))
             try {
               for (const platform of platforms.filter(({ key }) => selected.includes(key))) {
                 status.value = { message: "正在采集" + platform.name + "票价…", kind: "" }
@@ -586,7 +683,7 @@
                 let result
                 try {
                   const response = await post("/api/run_script", {
-                    type: platform.key, departures, arrivals, start_date, end_date,
+                    type: platform.key, departures, arrivals, start_date, end_date, mode,
                   })
                   result = await readQueryResult(response, platform.key)
                 } catch (error) {
@@ -604,7 +701,7 @@
               }
               if (gotResults) {
                 const params = new URLSearchParams({
-                  from: departures.join(","), to: arrivals.join(","), start: start_date, end: end_date,
+                  from: departures.join(","), to: arrivals.join(","), start: start_date, end: end_date, source: mode,
                 })
                 if (selected.length === 1) params.set("platform", selected[0])
                 resultsLink.value = "/?" + params.toString()
@@ -715,7 +812,7 @@
           })
 
           return {
-            collectPage, cityFields, platforms, query, cityNodes, citySearch, routeCount, loadingCities,
+            collectPage, cityFields, platforms, query, tasksPerPlatform, flightTypes, transferCities, durationLabel, collectedLabel, cityNodes, citySearch, routeCount, loadingCities,
             treeProps, setCityTree, filterCityTree, matchCity, syncSelection, setSelection,
             running, status, reports, resultsLink, startCollection, cleanupOptions, cleanupBusy,
             cleanupBounds, loadingCleanupBounds, cleanupBoundsError, cleanupRangeValid, cleanupDateDisabled,

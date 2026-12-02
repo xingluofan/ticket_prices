@@ -57,6 +57,7 @@ def calendar_arguments(parser):
     parser.add_argument('--start-date')
     parser.add_argument('--end-date')
     parser.add_argument('--progress-json', action='store_true', help='输出结构化采集进度')
+    parser.add_argument('--mode', choices=('calendar', 'details'), default='calendar')
     args = parser.parse_args()
 
     try:

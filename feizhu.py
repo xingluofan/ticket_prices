@@ -73,4 +73,7 @@ if __name__ == '__main__':
     parser.add_argument('--cookie', type=str)
     args = calendar_arguments(parser)
     COOKIE_HEADER = args.cookie
+    if args.mode == 'details':
+        from common.flight_details import collect_details
+        raise SystemExit(collect_details('feizhu', DB_PATH, args))
     raise SystemExit(query_routes('飞猪', get_flight, args))

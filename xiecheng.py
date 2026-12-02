@@ -59,4 +59,7 @@ def querry_low_price():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     args = calendar_arguments(parser)
+    if args.mode == 'details':
+        from common.flight_details import collect_details
+        raise SystemExit(collect_details('xiecheng', DB_PATH, args))
     raise SystemExit(query_routes('携程', get_flight, args))

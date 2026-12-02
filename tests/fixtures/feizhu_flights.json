@@ -1,0 +1,91 @@
+{
+  "data": {
+    "depCityCode": "CAN",
+    "arrCityCode": "HRB",
+    "airportMap": {
+      "PVG": "浦东国际机场",
+      "CAN": "白云国际机场",
+      "SJW": "正定国际机场",
+      "TNA": "遥墙国际机场",
+      "PEK": "首都国际机场",
+      "HGH": "萧山国际机场",
+      "NGB": "栎社国际机场",
+      "HRB": "太平国际机场",
+      "XIY": "咸阳机场",
+      "CGO": "新郑国际机场",
+      "WUX": "苏南硕放国际机场",
+      "PKX": "大兴国际机场"
+    },
+    "flight": [
+      {
+        "arrAirport": "HRB",
+        "arrTerm": "T2",
+        "arrTime": "2027-01-28 11:55",
+        "buildPrice": 190,
+        "depAirport": "CAN",
+        "depTerm": "T2",
+        "depTime": "2027-01-28 07:45",
+        "flightNo": "3U1265",
+        "oilPrice": 0,
+        "stop": 0,
+        "cabin": {
+          "price": 4150
+        }
+      },
+      {
+        "arrAirport": "HRB",
+        "arrTerm": "T2",
+        "arrTime": "2027-01-28 12:55",
+        "buildPrice": 190,
+        "depAirport": "CAN",
+        "depTerm": "T2",
+        "depTime": "2027-01-28 06:55",
+        "flightNo": "AQ1723",
+        "oilPrice": 0,
+        "stop": 1,
+        "cabin": {
+          "price": 2309
+        }
+      },
+      {
+        "arrAirport": "SJW",
+        "arrTerm": "T2",
+        "arrTime": "2027-01-28 22:35",
+        "buildPrice": 190,
+        "depAirport": "CAN",
+        "depTerm": "T3",
+        "depTime": "2027-01-28 19:40",
+        "flightNo": "9C8679",
+        "isTransfer": true,
+        "oilPrice": 0,
+        "stop": 0,
+        "cabin": {
+          "price": 1990
+        },
+        "transferFlight": [
+          {
+            "arrAirport": "HRB",
+            "arrTerm": "T2",
+            "arrTime": "2027-01-29 09:55",
+            "buildPrice": 190,
+            "depAirport": "SJW",
+            "depTerm": "T2",
+            "depTime": "2027-01-29 07:30",
+            "flightNo": "KN2325",
+            "oilPrice": 0,
+            "stop": 0,
+            "cabin": {
+              "price": 1990
+            },
+            "totalInfo": {
+              "buildOilPrice": 380,
+              "stopTime": "08:55",
+              "totalTime": "14:15",
+              "transferCity": "石家庄"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

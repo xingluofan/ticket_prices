@@ -1,5 +1,25 @@
 import sqlite3
+import json
 from contextlib import closing, contextmanager
+
+
+def _ensure_quotes(conn):
+    conn.execute('CREATE TABLE IF NOT EXISTS air_info '
+                 '(departcity TEXT, arrivalcity TEXT, date TEXT, price INT, platform TEXT, details TEXT)')
+    if 'details' not in {row[1] for row in conn.execute('PRAGMA table_info(air_info)')}:
+        conn.execute('ALTER TABLE air_info ADD COLUMN details TEXT')
+
+
+def save_flight_quotes(db_path, depart, arrival, day, platform, quotes):
+    """Replace one successful route/day snapshot; calendar quotes remain identifiable."""
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        _ensure_quotes(conn)
+        conn.execute('DELETE FROM air_info WHERE departcity=? AND arrivalcity=? AND date=? '
+                     'AND platform=? AND details IS NOT NULL', (depart, arrival, day, platform))
+        conn.executemany('INSERT INTO air_info (departcity, arrivalcity, date, price, platform, details) VALUES (?, ?, ?, ?, ?, ?)', [
+            (depart, arrival, day, quote['price'], platform, json.dumps(quote, ensure_ascii=False))
+            for quote in quotes
+        ])
 
 
 def save_prices(db_path, rows):
@@ -8,12 +28,9 @@ def save_prices(db_path, rows):
 
     # Refresh the returned dates atomically, including in databases created by older versions.
     with closing(sqlite3.connect(db_path)) as conn, conn:
-        conn.execute(
-            'CREATE TABLE IF NOT EXISTS air_info '
-            '(departcity TEXT, arrivalcity TEXT, date TEXT, price INT, platform TEXT)'
-        )
+        _ensure_quotes(conn)
         conn.executemany(
-            'DELETE FROM air_info WHERE departcity = ? AND arrivalcity = ? AND date = ? AND platform = ?',
+            'DELETE FROM air_info WHERE departcity = ? AND arrivalcity = ? AND date = ? AND platform = ? AND details IS NULL',
             ((depart, arrival, date, platform) for depart, arrival, date, _, platform in rows)
         )
         conn.executemany(

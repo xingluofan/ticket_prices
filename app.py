@@ -24,12 +24,21 @@ def get_db_data(db_path):
         if not cursor.fetchone():
             conn.close()
             return []
-        cursor.execute('SELECT departcity, arrivalcity, date, price, platform FROM air_info')
+        cursor.execute('SELECT * FROM air_info')
         rows = cursor.fetchall()
         conn.close()
         data = []
         for row in rows:
+            try:
+                detail = json.loads(row['details']) if 'details' in row.keys() and row['details'] else {}
+            except (ValueError, TypeError):
+                detail = {}
+            if not isinstance(detail, dict):
+                detail = {}
             data.append({
+                **detail,
+                "source": "details" if detail else "calendar",
+                "flight_type": detail.get('flight_type', 'unknown'),
                 "departcity": row["departcity"],
                 "arrivalcity": row["arrivalcity"],
                 "date": row["date"],
@@ -131,6 +140,9 @@ def run_script():
     departures, arrivals = data.get('departures'), data.get('arrivals')
     start_date, end_date = data.get('start_date'), data.get('end_date')
     explicit_routes = 'departures' in data or 'arrivals' in data
+    mode = data.get('mode', 'calendar')
+    if mode not in ('calendar', 'details'):
+        return jsonify({"error": "不支持的采集方式"}), 400
 
     if script_type not in PLATFORMS:
         return jsonify({"error": "不支持的平台"}), 400
@@ -138,6 +150,8 @@ def run_script():
 
     try:
         validate_date_range(start_date, end_date)
+        if mode == 'details' and (not explicit_routes or not start_date):
+            raise ValueError('航班方案采集需要选择城市及起止日期')
         if explicit_routes:
             if cities is not None:
                 raise ValueError('请直接指定出发城市和到达城市')
@@ -158,7 +172,7 @@ def run_script():
         return jsonify({"error": "Cookie 必须是字符串"}), 400
 
     def generate():
-        cmd = [sys.executable, '-u', script_name, '--progress-json']
+        cmd = [sys.executable, '-u', script_name, '--progress-json', '--mode', mode]
         if explicit_routes:
             cmd.extend(['--departures', json.dumps(departures), '--arrivals', json.dumps(arrivals)])
         elif cities is not None:
