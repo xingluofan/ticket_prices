@@ -7,7 +7,7 @@ import unittest
 from argparse import Namespace
 from unittest.mock import patch
 
-from common.flight_details import collect_details, CollectionCancelled, CTRIP_WINDOWS, CTRIP_LAUNCH_INTERVAL, QUNAR_WINDOWS, QUNAR_LAUNCH_INTERVAL
+from common.flight_details import collect_details, CollectionCancelled, FlightDataError, CTRIP_WINDOWS, CTRIP_LAUNCH_INTERVAL, QUNAR_WINDOWS, QUNAR_LAUNCH_INTERVAL
 from common.query import CollectionStopped
 
 
@@ -184,6 +184,37 @@ class ParallelCollectionTests(unittest.TestCase):
         stop_event.set()
         with self.assertRaises(CollectionCancelled):
             worker.fetch('CAN', 'HRB', '2027-01-28')
+
+    def test_qunar_continues_after_repeated_failures_and_reports_every_failure(self):
+        reason = '去哪儿列表接口未返回成功结果；请查看采集浏览器'
+        for failures in (2, 4):
+            output = io.StringIO()
+            with self.subTest(failures=failures), patch('common.qunar.QunarFlights') as cls, patch('common.flight_details.save_flight_quotes') as save, patch('common.flight_details.QUNAR_LAUNCH_INTERVAL', 0), contextlib.redirect_stdout(output):
+                cls.return_value.fetch.side_effect = [FlightDataError(reason) for _ in range(failures)] + [[{'price': 100}]] * (4 - failures)
+                result = collect_details('qunar', 'unused.sqlite', self.args(4, concurrency=1))
+            self.assertEqual(result, 3 if failures == 2 else 1)
+            self.assertEqual(cls.return_value.fetch.call_count, 4)
+            self.assertEqual(save.call_count, 4 - failures)
+            lines = output.getvalue().splitlines()
+            self.assertFalse(any(line.startswith('[STOPPED]') for line in lines))
+            progress = [json.loads(line[11:]) for line in lines if line.startswith('[PROGRESS] ')][-1]
+            self.assertEqual(progress['failed'], failures)
+            self.assertEqual(progress['skipped'], 0)
+            self.assertEqual(progress['updated'], 4 - failures)
+            summary = [json.loads(line[11:]) for line in lines if line.startswith('[FAILURES] ')][0]
+            self.assertEqual(summary, [dict(platform='去哪儿', departcity='广州', arrivalcity='哈尔滨', date=f'2027-01-{day:02}', status='failed', reason=reason) for day in range(1, failures + 1)])
+
+    def test_qunar_explicit_block_still_stops_and_lists_skipped_dates(self):
+        output = io.StringIO()
+        with patch('common.qunar.QunarFlights') as cls, patch('common.flight_details.save_flight_quotes') as save, contextlib.redirect_stdout(output):
+            cls.return_value.fetch.side_effect = CollectionStopped('HTTP 403 拒绝访问')
+            result = collect_details('qunar', 'unused.sqlite', self.args(4, concurrency=1))
+        self.assertEqual(result, 1)
+        self.assertEqual(cls.return_value.fetch.call_count, 1)
+        save.assert_not_called()
+        summary = [json.loads(line[11:]) for line in output.getvalue().splitlines() if line.startswith('[FAILURES] ')][0]
+        self.assertEqual([item['status'] for item in summary], ['failed', 'skipped', 'skipped', 'skipped'])
+        self.assertEqual(summary[-1]['date'], '2027-01-04')
 
 
 if __name__ == '__main__':

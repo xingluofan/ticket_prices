@@ -412,6 +412,8 @@ def collect_parallel(platform, db_path, args, browser_class, max_windows, launch
     owner = browser_class(platform, stop_event)
     stopped = None
     consecutive_failures = 0
+    completed_tasks = set()
+    task_errors = {}
 
     def progress():
         if args.progress_json:
@@ -464,6 +466,7 @@ def collect_parallel(platform, db_path, args, browser_class, max_windows, launch
                     try:
                         quotes = future.result()
                         save_flight_quotes(db_path, *task, name, quotes)
+                        completed_tasks.add(task)
                         counts['updated' if quotes else 'empty'] += 1
                         counts['quotes'] += len(quotes)
                         consecutive_failures = 0
@@ -472,17 +475,20 @@ def collect_parallel(platform, db_path, args, browser_class, max_windows, launch
                         counts['skipped'] += 1
                     except CollectionStopped as error:
                         counts['failed'] += 1
+                        task_errors[task] = str(error)
                         stopped = stopped or str(error)
                         stop_event.set()
                     except (FlightDataError, KeyError, TypeError, ValueError) as error:
                         counts['failed'] += 1
+                        task_errors[task] = str(error)
                         consecutive_failures += 1
                         print(f'[窗口 {number}] {task[0]} → {task[1]} {task[2]} 采集失败：{error}；保留已有数据', flush=True)
-                        if consecutive_failures >= 2:
+                        if platform != 'qunar' and consecutive_failures >= 2:
                             stopped = stopped or f'连续两项查询失败，已停止{name}采集'
                             stop_event.set()
                     except Exception as error:
                         counts['failed'] += 1
+                        task_errors[task] = f'浏览器或数据库异常（{type(error).__name__}）'
                         stopped = stopped or f'浏览器或数据库异常（{type(error).__name__}），已停止{name}采集'
                         stop_event.set()
                     progress()
@@ -497,6 +503,20 @@ def collect_parallel(platform, db_path, args, browser_class, max_windows, launch
             print('采集窗口未能自动关闭，请手动关闭本次采集窗口', flush=True)
     counts['skipped'] = counts['total'] - sum(counts[k] for k in ('updated', 'empty', 'failed'))
     progress()
+    incomplete = [
+        {'platform': name, 'departcity': task[0], 'arrivalcity': task[1], 'date': task[2],
+         'status': 'failed' if task in task_errors else 'skipped',
+         'reason': task_errors.get(task, stopped or '任务未完成')}
+        for task in tasks if task not in completed_tasks
+    ]
+    print(f'{name}采集汇总：共 {counts["total"]} 项，更新 {counts["updated"]} 项，无报价 {counts["empty"]} 项，失败 {counts["failed"]} 项，跳过 {counts["skipped"]} 项', flush=True)
+    if incomplete:
+        print(f'{name}未完成任务明细：', flush=True)
+        for item in incomplete:
+            label = '失败' if item['status'] == 'failed' else '跳过'
+            print(f'[{label}] {item["departcity"]} → {item["arrivalcity"]} {item["date"]}：{item["reason"]}', flush=True)
+        if args.progress_json:
+            print('[FAILURES] ' + json.dumps(incomplete, ensure_ascii=False), flush=True)
     if stopped:
         print(COLLECTION_STOPPED_PREFIX + stopped, flush=True)
     if counts['failed']:

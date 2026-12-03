@@ -211,6 +211,18 @@
           <ul v-if="reports.length > 1 || (running && reports.length)" class="job-reports">
             <li v-for="report in reports" :key="report.platform">{{ report.platform }} · {{ report.message }}</li>
           </ul>
+          <div v-if="failedTasks.length" style="margin-top:16px">
+            <h3>未完成任务（{{ failedTasks.length }} 项）</h3>
+            <p class="city-hint">以下任务未成功写入新报价，已有数据保留。可根据航线和日期重新采集。</p>
+            <el-table :data="failedTasks" max-height="320" stripe>
+              <el-table-column prop="platform" label="平台" width="90"></el-table-column>
+              <el-table-column prop="departcity" label="出发城市" min-width="110"></el-table-column>
+              <el-table-column prop="arrivalcity" label="到达城市" min-width="110"></el-table-column>
+              <el-table-column prop="date" label="出发日期" width="125"></el-table-column>
+              <el-table-column label="结果" width="80"><template #default="{ row }">{{ row.status === 'failed' ? '失败' : '跳过' }}</template></el-table-column>
+              <el-table-column prop="reason" label="原因" min-width="240"></el-table-column>
+            </el-table>
+          </div>
         </el-form>
       </section>
 
@@ -495,6 +507,7 @@
           const running = ref(false)
           const status = ref({ message: "", kind: "" })
           const reports = ref([])
+          const failedTasks = ref([])
           const resultsLink = ref("")
           const cleanupOptions = ref({ dateRange: null, platform: "all" })
           const cleanupBounds = ref(null)
@@ -696,6 +709,10 @@
                   progressByPlatform.value[platform] = JSON.parse(line.slice(progressPrefix.length))
                   continue
                 }
+                if (line.startsWith('[FAILURES] ')) {
+                  failedTasks.value.push(...JSON.parse(line.slice(11)))
+                  continue
+                }
                 const terminal = line.match(/^\[(DONE|PARTIAL|EMPTY|ERROR)\](?: (.*))?$/)
                 if (terminal) {
                   result = { code: terminal[1], message: terminal[2] || "采集完成，已更新本地票价。" }
@@ -741,6 +758,7 @@
               }
               logs.value = []
               reports.value = []
+              failedTasks.value = []
               resultsLink.value = ""
               progressByPlatform.value = Object.fromEntries(selected.map((key) => [key, emptyProgress(tasksPerPlatform.value)]))
               for (const platform of platforms.filter(({ key }) => selected.includes(key))) {
@@ -881,7 +899,7 @@
             collectPage, cityFields, platforms, query, tasksPerPlatform, flightTypes, transferCities, durationLabel, collectedLabel, cityNodes, citySearch, routeCount, loadingCities,
             treeProps, setCityTree, filterCityTree, matchCity, syncSelection, setSelection,
             savedRoutePlan, applySavedRoutePlan,
-            running, status, reports, resultsLink, startCollection, cleanupOptions, cleanupBusy,
+            running, status, reports, failedTasks, resultsLink, startCollection, cleanupOptions, cleanupBusy,
             cleanupBounds, loadingCleanupBounds, cleanupBoundsError, cleanupRangeValid, cleanupDateDisabled,
             cleanupStatus, cleanupVisible, cleanupPreview, previewCleanup, confirmCleanup,
             filters, cityFilters, filteredRows, pageRows, loadingRows, resetFilters,
