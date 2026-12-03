@@ -7,16 +7,16 @@ import unittest
 from argparse import Namespace
 from unittest.mock import patch
 
-from common.flight_details import collect_details, CollectionCancelled, CTRIP_WINDOWS, CTRIP_LAUNCH_INTERVAL
+from common.flight_details import collect_details, CollectionCancelled, CTRIP_WINDOWS, CTRIP_LAUNCH_INTERVAL, QUNAR_WINDOWS, QUNAR_LAUNCH_INTERVAL
 from common.query import CollectionStopped
 
 
 class ParallelCollectionTests(unittest.TestCase):
-    def args(self, days=3):
-        return Namespace(start_date='2027-01-01', end_date=f'2027-01-{days:02}', routes=[('广州', '哈尔滨')], progress_json=True)
+    def args(self, days=3, concurrency=3):
+        return Namespace(start_date='2027-01-01', end_date=f'2027-01-{days:02}', routes=[('广州', '哈尔滨')], progress_json=True, concurrency=concurrency)
 
     def test_three_windows_start_one_second_apart_and_save_once(self):
-        self.assertEqual(CTRIP_WINDOWS, 3)
+        self.assertEqual(CTRIP_WINDOWS, 6)
         self.assertEqual(CTRIP_LAUNCH_INTERVAL, 1)
         started, finished, writes, workers = [], [], [], []
         lock = threading.Lock()
@@ -109,6 +109,81 @@ class ParallelCollectionTests(unittest.TestCase):
         self.assertEqual(result, 4)
         cls.return_value.new_window.assert_not_called()
         cls.return_value.close.assert_called_once()
+
+    def test_qunar_six_windows_overlap_and_reuse_for_seventh_date(self):
+        self.assertEqual((QUNAR_WINDOWS, QUNAR_LAUNCH_INTERVAL), (6, 1))
+        started, workers, writes = [], [], []
+        lock, six_running = threading.Lock(), threading.Event()
+        coordinator = threading.get_ident()
+
+        class Browser:
+            def __init__(self, platform, stop_event):
+                self.stop_event = stop_event
+                workers.append(self)
+            def open(self):
+                pass
+            def new_window(self):
+                return Browser('qunar', self.stop_event)
+            def fetch(self, depart, arrival, day):
+                with lock:
+                    started.append((day, time.monotonic(), id(self)))
+                    if len(started) == 6:
+                        six_running.set()
+                if not six_running.wait(8):
+                    raise AssertionError('Six queries did not run concurrently')
+                return [{'price': 100, 'test_day': day}]
+            def close(self):
+                pass
+
+        def save(path, depart, arrival, day, platform, quotes):
+            self.assertEqual(threading.get_ident(), coordinator)
+            self.assertEqual(platform, '去哪儿')
+            self.assertEqual(quotes[0]['test_day'], day)
+            writes.append(day)
+
+        output = io.StringIO()
+        with patch('common.qunar.QunarFlights', Browser), patch('common.flight_details.save_flight_quotes', side_effect=save), contextlib.redirect_stdout(output):
+            result = collect_details('qunar', 'unused.sqlite', self.args(7, concurrency=6))
+        self.assertEqual(result, 0)
+        self.assertEqual(len(workers), 6)
+        self.assertEqual(len({worker for _, _, worker in started[:6]}), 6)
+        self.assertEqual(len(set(writes)), 7)
+        for (_, first, _), (_, second, _) in zip(started, started[1:]):
+            self.assertGreaterEqual(second - first, .95)
+        progress = [json.loads(line[11:]) for line in output.getvalue().splitlines() if line.startswith('[PROGRESS] ')]
+        self.assertEqual(progress[-1], {'total': 7, 'updated': 7, 'empty': 0, 'failed': 0, 'skipped': 0, 'quotes': 7})
+
+    def test_both_platforms_obey_setting_task_limit_and_default(self):
+        for platform, factory, interval in (
+            ('qunar', 'common.qunar.QunarFlights', 'common.flight_details.QUNAR_LAUNCH_INTERVAL'),
+            ('xiecheng', 'common.flight_details.BrowserFlights', 'common.flight_details.CTRIP_LAUNCH_INTERVAL'),
+        ):
+            for days, concurrency, expected in ((4, None, 1), (4, 2, 2), (4, 6, 6), (1, 6, 2)):
+                args = self.args(days, concurrency)
+                if concurrency is None:
+                    del args.concurrency
+                args.routes.append(('北京', '上海'))
+                with self.subTest(platform=platform, days=days, concurrency=concurrency), patch(factory) as cls, patch('common.flight_details.save_flight_quotes'), patch(interval, 0), contextlib.redirect_stdout(io.StringIO()):
+                    cls.return_value.fetch.return_value = []
+                    cls.return_value.new_window.return_value.fetch.return_value = []
+                    self.assertEqual(collect_details(platform, 'unused.sqlite', args), 4)
+                    self.assertEqual(cls.return_value.new_window.call_count, expected - 1)
+                    cls.return_value.close.assert_called_once()
+
+    def test_qunar_new_window_retains_collector_and_cancellation(self):
+        from unittest.mock import Mock
+        from common.qunar import QunarFlights
+        stop_event = threading.Event()
+        owner = QunarFlights('qunar', stop_event)
+        owner.browser = Mock()
+        worker = owner.new_window()
+        self.assertIsInstance(worker, QunarFlights)
+        self.assertIs(worker.browser, owner.browser)
+        self.assertIs(worker.stop_event, stop_event)
+        owner.browser.new_tab.assert_called_once_with(new_window=True)
+        stop_event.set()
+        with self.assertRaises(CollectionCancelled):
+            worker.fetch('CAN', 'HRB', '2027-01-28')
 
 
 if __name__ == '__main__':

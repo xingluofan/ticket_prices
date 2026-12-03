@@ -12,6 +12,11 @@ class CollectionStopped(Exception):
     pass
 
 
+def validate_concurrency(value):
+    if type(value) is not int or not 1 <= value <= 6:
+        raise ValueError('并发窗口数必须是 1 到 6 的整数')
+
+
 def validate_date_range(start, end):
     if start is None and end is None:
         return
@@ -50,14 +55,16 @@ def date_in_range(flight_date, start, end):
     )
 
 
-def calendar_arguments(parser):
+def calendar_arguments(parser, default_mode='calendar'):
     parser.add_argument('--cities', type=json.loads)
     parser.add_argument('--departures', type=json.loads)
     parser.add_argument('--arrivals', type=json.loads)
     parser.add_argument('--start-date')
     parser.add_argument('--end-date')
     parser.add_argument('--progress-json', action='store_true', help='输出结构化采集进度')
-    parser.add_argument('--mode', choices=('calendar', 'details'), default='calendar')
+    parser.add_argument('--mode', choices=('calendar', 'details'), default=default_mode)
+    parser.add_argument('--concurrency', type=int, choices=range(1, 7), default=1,
+                        help='携程、去哪儿并发窗口数，默认 1，最多 6')
     args = parser.parse_args()
 
     try:

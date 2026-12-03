@@ -7,11 +7,11 @@ import json
 from pathlib import Path
 import common.city_code
 from common.database import cleanup_prices, price_date_range
-from common.query import COLLECTION_STOPPED_PREFIX, selected_routes, validate_date_range
+from common.query import COLLECTION_STOPPED_PREFIX, selected_routes, validate_date_range, validate_concurrency
 
 app = Flask(__name__)
 BASE_DIR = Path(__file__).resolve().parent
-PLATFORMS = ('feizhu', 'xiecheng')
+PLATFORMS = ('feizhu', 'xiecheng', 'qunar')
 
 def get_db_data(db_path):
     if not os.path.exists(db_path):
@@ -141,14 +141,18 @@ def run_script():
     start_date, end_date = data.get('start_date'), data.get('end_date')
     explicit_routes = 'departures' in data or 'arrivals' in data
     mode = data.get('mode', 'calendar')
+    concurrency = data.get('concurrency', 1)
     if mode not in ('calendar', 'details'):
         return jsonify({"error": "不支持的采集方式"}), 400
 
     if script_type not in PLATFORMS:
         return jsonify({"error": "不支持的平台"}), 400
+    if script_type == 'qunar' and mode != 'details':
+        return jsonify({"error": "去哪儿目前仅支持航班方案采集，请切换采集方式"}), 400
     script_name = f'{script_type}.py'
 
     try:
+        validate_concurrency(concurrency)
         validate_date_range(start_date, end_date)
         if mode == 'details' and (not explicit_routes or not start_date):
             raise ValueError('航班方案采集需要选择城市及起止日期')
@@ -172,7 +176,7 @@ def run_script():
         return jsonify({"error": "Cookie 必须是字符串"}), 400
 
     def generate():
-        cmd = [sys.executable, '-u', script_name, '--progress-json', '--mode', mode]
+        cmd = [sys.executable, '-u', script_name, '--progress-json', '--mode', mode, '--concurrency', str(concurrency)]
         if explicit_routes:
             cmd.extend(['--departures', json.dumps(departures), '--arrivals', json.dumps(arrivals)])
         elif cities is not None:

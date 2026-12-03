@@ -124,6 +124,10 @@
       <section v-if="collectPage" class="panel" aria-labelledby="query-heading">
         <div class="section-heading"><h2 id="query-heading">采集新票价</h2></div>
         <p class="city-hint">勾选省份可选中该省全部城市，展开后可单独勾选。每条航线按从出发地到目的地的单程方向采集。</p>
+        <div v-if="savedRoutePlan" class="query-actions" style="margin-bottom:16px">
+          <el-button :disabled="running || loadingCities || cleanupBusy" @click="applySavedRoutePlan">应用上次方案</el-button>
+          <span class="city-hint">已保存 {{ savedRoutePlan.departures.length }} 个出发城市、{{ savedRoutePlan.arrivals.length }} 个到达城市；仅恢复城市勾选。</span>
+        </div>
         <el-form label-position="top" @submit.prevent="startCollection">
           <div class="city-grid" v-loading="loadingCities">
             <fieldset v-for="field in cityFields" :key="field.key" class="city-picker" :disabled="running">
@@ -177,18 +181,23 @@
             </el-form-item>
             <el-form-item label="采集平台">
               <el-checkbox-group v-model="query.platforms" :disabled="running">
-                <el-checkbox v-for="platform in platforms" :key="platform.key" :value="platform.key">{{ platform.name }}</el-checkbox>
+                <el-checkbox v-for="platform in platforms" :key="platform.key" :value="platform.key" :disabled="platform.key === 'qunar' && query.mode === 'calendar'">{{ platform.name }}<span v-if="platform.key === 'qunar'">（仅航班方案）</span></el-checkbox>
               </el-checkbox-group>
             </el-form-item>
             <el-form-item label="采集内容">
               <el-select v-model="query.mode" :disabled="running">
                 <el-option label="航班方案（含时间、中转信息）" value="details"></el-option>
-                <el-option label="低价日历（无法判断中转）" value="calendar"></el-option>
+                <el-option label="低价日历（无法判断中转）" value="calendar" :disabled="query.platforms.includes('qunar')"></el-option>
               </el-select>
+            </el-form-item>
+            <el-form-item label="并发窗口数（携程 / 去哪儿）">
+              <el-input-number v-model="query.concurrency" :min="1" :max="6" :step="1" step-strictly :precision="0"
+                :disabled="running || query.mode !== 'details' || !query.platforms.some((key) => ['xiecheng', 'qunar'].includes(key))"
+                aria-label="并发窗口数" controls-position="right"></el-input-number>
             </el-form-item>
           </div>
           <p v-if="query.mode === 'details'" class="city-hint" style="margin-top:12px">
-            每条航线每天查询一次，将打开采集浏览器；如提示登录或验证，请在该窗口完成。<span v-if="query.platforms.includes('xiecheng')">携程最多使用 3 个窗口同时采集，每隔 1 秒启动一项查询。</span>当前详情接口支持内地航线，港澳台可选择低价日历。携程详情仍需登录后的实际验证。
+            每条航线每天查询一次，将打开采集浏览器；如提示登录或验证，请在该窗口完成。携程、去哪儿按上方并发窗口数运行（默认 1，最多 6），任务不足时按实际数量打开；每隔 1 秒启动一项查询，空闲窗口自动接续任务。多个平台依次采集，飞猪使用单窗口。低配电脑建议保留默认值。当前航班方案支持内地航线；港澳台可尝试飞猪、携程的低价日历。携程详情仍需登录后的实际验证。去哪儿仅支持航班方案，可获取中转城市，但中转等待时间和是否过夜未知。
           </p>
           <div class="query-actions">
             <el-button type="primary" native-type="submit" :loading="running" :disabled="loadingCities || cleanupBusy">
@@ -340,7 +349,13 @@
                   </p>
                   <p>全程 {{ durationLabel(row.duration_minutes) }} · {{ row.price_basis }}<span v-if="row.tax != null"> · 另计税费 ¥{{ row.tax }}</span> · 采集于 {{ collectedLabel(row.collected_at) }}</p>
                 </template>
+                <template v-else-if="row.source === 'details'">
+                  <p>{{ row.flight_numbers }} · {{ row.departure_time }} {{ row.departure_airport_name }} → {{ row.arrival_time }} {{ row.arrival_airport_name }}</p>
+                  <p v-if="row.transfer_cities?.length">中转城市：{{ row.transfer_cities.join('、') }}</p>
+                  <p>全程 {{ durationLabel(row.duration_minutes) }} · {{ row.price_basis }} · 采集于 {{ collectedLabel(row.collected_at) }}</p>
+                </template>
                 <p v-else>这条记录来自低价日历，没有可用的航班时间和中转详情。请重新采集“航班方案”。</p>
+                <p v-if="row.detail_note">{{ row.detail_note }}</p>
               </div>
             </template>
           </el-table-column>
@@ -420,6 +435,7 @@
       const platforms = [
         { key: "feizhu", name: "飞猪" },
         { key: "xiecheng", name: "携程" },
+        { key: "qunar", name: "去哪儿" },
       ]
       const cityFields = [
         { key: "departures", label: "出发城市" },
@@ -440,6 +456,7 @@
       const collectedLabel = (value) => value ? new Date(value).toLocaleString("zh-CN") : "未知"
       const emptyProgress = (total = 0) => ({ total, updated: 0, empty: 0, failed: 0, skipped: 0, quotes: 0 })
       const progressPrefix = "[PROGRESS] "
+      const routePlanStorageKey = "ticket-prices:last-route-plan:v1"
       const localDate = (date) => [
         date.getFullYear(),
         String(date.getMonth() + 1).padStart(2, "0"),
@@ -466,11 +483,12 @@
 
       createApp({
         setup() {
-          const query = ref({ departures: [], arrivals: [], dateRange: defaultDates(), platforms: ["feizhu"], mode: "details" })
+          const query = ref({ departures: [], arrivals: [], dateRange: defaultDates(), platforms: ["feizhu"], mode: "details", concurrency: 1 })
           const filters = ref(emptyFilters())
           const cityNodes = ref([])
           const citySearch = ref({ departures: "", arrivals: "" })
           const cityTrees = {}
+          const savedRoutePlan = ref(null)
           const rows = ref([])
           const loadingCities = ref(true)
           const loadingRows = ref(true)
@@ -525,6 +543,33 @@
             syncSelection(key)
           }
 
+          const loadSavedRoutePlan = () => {
+            savedRoutePlan.value = null
+            try {
+              const stored = JSON.parse(localStorage.getItem(routePlanStorageKey))
+              if (stored?.version !== 1 || !Array.isArray(stored.departures) || !Array.isArray(stored.arrivals)) return
+              const validCodes = new Set(cityNodes.value.flatMap((province) => province.children.map((city) => city.id)))
+              const validSelection = (codes) => [...new Set(codes.filter((code) => typeof code === "string" && validCodes.has(code)))]
+              const departures = validSelection(stored.departures)
+              const arrivals = validSelection(stored.arrivals)
+              if (departures.some((depart) => arrivals.some((arrival) => arrival !== depart))) {
+                savedRoutePlan.value = { departures, arrivals }
+              }
+            } catch {
+              // Unavailable storage or an invalid saved value must not block collection.
+            }
+          }
+
+          const applySavedRoutePlan = () => {
+            if (running.value || loadingCities.value || cleanupBusy.value || !savedRoutePlan.value) return
+            for (const key of ["departures", "arrivals"]) {
+              citySearch.value[key] = ""
+              filterCityTree(key, "")
+              setSelection(key, savedRoutePlan.value[key])
+            }
+            ElementPlus.ElMessage.success("已应用上次保存的出发、到达城市")
+          }
+
           const loadCities = async () => {
             try {
               const response = await fetch("/api/city-groups")
@@ -540,6 +585,7 @@
                   province,
                 })).sort((left, right) => collator.compare(left.label, right.label)),
               }))
+              loadSavedRoutePlan()
             } catch (error) {
               ElementPlus.ElMessage.error("城市列表读取失败")
             } finally {
@@ -665,25 +711,45 @@
 
           const startCollection = async () => {
             if (running.value || cleanupBusy.value) return
-            const { departures, arrivals, dateRange, platforms: selected, mode } = query.value
+            const { departures, arrivals, dateRange, platforms: selected, mode, concurrency } = query.value
             if (!routeCount.value || dateRange?.length !== 2 || !selected.length) {
               status.value = { message: "请选择不同的出发和到达城市、起止日期及至少一个平台。", kind: "error" }
               return
             }
+            if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 6) {
+              status.value = { message: "并发窗口数必须是 1 到 6 的整数。", kind: "error" }
+              return
+            }
             const [start_date, end_date] = dateRange
             running.value = true
-            logs.value = []
-            reports.value = []
-            resultsLink.value = ""
-            progressByPlatform.value = Object.fromEntries(selected.map((key) => [key, emptyProgress(tasksPerPlatform.value)]))
             try {
+              try {
+                await ElementPlus.ElMessageBox.confirm(
+                  `是否将当前 ${departures.length} 个出发城市、${arrivals.length} 个到达城市保存为上次方案？仅保存城市勾选，不保存日期、平台和采集方式。${savedRoutePlan.value ? "保存将替换之前的方案。" : ""}`,
+                  "保存本次航线方案",
+                  { confirmButtonText: "保存并采集", cancelButtonText: "不保存，直接采集", distinguishCancelAndClose: true, closeOnClickModal: false },
+                )
+                try {
+                  const plan = { version: 1, departures: [...departures], arrivals: [...arrivals] }
+                  localStorage.setItem(routePlanStorageKey, JSON.stringify(plan))
+                  savedRoutePlan.value = { departures: plan.departures, arrivals: plan.arrivals }
+                } catch {
+                  ElementPlus.ElMessage.warning("浏览器无法保存方案，本次采集仍会继续")
+                }
+              } catch (action) {
+                if (action !== "cancel") return
+              }
+              logs.value = []
+              reports.value = []
+              resultsLink.value = ""
+              progressByPlatform.value = Object.fromEntries(selected.map((key) => [key, emptyProgress(tasksPerPlatform.value)]))
               for (const platform of platforms.filter(({ key }) => selected.includes(key))) {
                 status.value = { message: "正在采集" + platform.name + "票价…", kind: "" }
                 logs.value.push("开始采集" + platform.name)
                 let result
                 try {
                   const response = await post("/api/run_script", {
-                    type: platform.key, departures, arrivals, start_date, end_date, mode,
+                    type: platform.key, departures, arrivals, start_date, end_date, mode, concurrency,
                   })
                   result = await readQueryResult(response, platform.key)
                 } catch (error) {
@@ -814,6 +880,7 @@
           return {
             collectPage, cityFields, platforms, query, tasksPerPlatform, flightTypes, transferCities, durationLabel, collectedLabel, cityNodes, citySearch, routeCount, loadingCities,
             treeProps, setCityTree, filterCityTree, matchCity, syncSelection, setSelection,
+            savedRoutePlan, applySavedRoutePlan,
             running, status, reports, resultsLink, startCollection, cleanupOptions, cleanupBusy,
             cleanupBounds, loadingCleanupBounds, cleanupBoundsError, cleanupRangeValid, cleanupDateDisabled,
             cleanupStatus, cleanupVisible, cleanupPreview, previewCleanup, confirmCleanup,

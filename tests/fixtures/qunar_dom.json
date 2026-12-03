@@ -1,0 +1,46 @@
+{
+  "url": "https://touch.qunar.com/ncs/page/flightlist?depCity=%E5%B9%BF%E5%B7%9E&arrCity=%E5%93%88%E5%B0%94%E6%BB%A8&goDate=2027-01-28&from=touch_index_search&child=0&baby=0&cabinType=0",
+  "title": "去哪儿网机票服务",
+  "loading": false,
+  "rows": [
+    {
+      "departure_time": "07:45",
+      "arrival_time": "11:55",
+      "departure_airport": "白云T2",
+      "arrival_airport": "太平T2",
+      "duration": "4时10分",
+      "cross_day": "",
+      "transfer_label": "",
+      "transfer_city": "",
+      "airline": "南航CZ3615 波音737(中)",
+      "price": "4150",
+      "price_class": ""
+    },
+    {
+      "departure_time": "06:55",
+      "arrival_time": "12:55",
+      "departure_airport": "白云T2",
+      "arrival_airport": "太平T2",
+      "duration": "6时",
+      "cross_day": "",
+      "transfer_label": "停",
+      "transfer_city": "",
+      "airline": "九元AQ1723 波音737(中)",
+      "price": "2319",
+      "price_class": ""
+    },
+    {
+      "departure_time": "19:40",
+      "arrival_time": "09:55",
+      "departure_airport": "白云T3",
+      "arrival_airport": "太平T2",
+      "duration": "14h15m",
+      "cross_day": "+1天",
+      "transfer_label": "转",
+      "transfer_city": "石家庄",
+      "airline": "春秋9C8679\n\n东航MU8007共享",
+      "price": "1888",
+      "price_class": ""
+    }
+  ]
+}

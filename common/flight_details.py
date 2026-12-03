@@ -12,13 +12,15 @@ from urllib.parse import urlencode, parse_qs, urlsplit
 
 from common.city_code import all_cities
 from common.database import save_flight_quotes
-from common.query import COLLECTION_PROGRESS_PREFIX, COLLECTION_STOPPED_PREFIX, CollectionStopped
+from common.query import COLLECTION_PROGRESS_PREFIX, COLLECTION_STOPPED_PREFIX, CollectionStopped, validate_concurrency
 
-NAMES = {'feizhu': '飞猪', 'xiecheng': '携程'}
+NAMES = {'feizhu': '飞猪', 'xiecheng': '携程', 'qunar': '去哪儿'}
 CITY_CODES = {name: code for code, name in all_cities.items()}
 ENDPOINTS = {'feizhu': '/searchow/search.htm', 'xiecheng': '/14488/flightListSearchForH5'}
-CTRIP_WINDOWS = 3
+CTRIP_WINDOWS = 6
 CTRIP_LAUNCH_INTERVAL = 1
+QUNAR_WINDOWS = 6
+QUNAR_LAUNCH_INTERVAL = 1
 # These captured interfaces are domestic flight lists, not the international/港澳台 interfaces.
 NON_DOMESTIC = {'HKG', 'MFM', 'TPE', 'TSA', 'KHH', 'RMQ', 'TNN', 'TTT', 'HUN', 'KNH', 'MZG', 'MFK', 'CYI'}
 
@@ -228,7 +230,7 @@ class BrowserFlights:
 
     def new_window(self):
         self.open()
-        worker = BrowserFlights(self.platform, self.stop_event)
+        worker = type(self)(self.platform, self.stop_event)
         worker.browser = self.browser
         worker.tab = self.browser.new_tab(new_window=True)
         worker.tab.set.load_mode.none()
@@ -322,11 +324,20 @@ class BrowserFlights:
 
 
 def collect_details(platform, db_path, args):
+    concurrency = getattr(args, 'concurrency', 1)
+    try:
+        validate_concurrency(concurrency)
+    except ValueError as error:
+        print(f'{COLLECTION_STOPPED_PREFIX}{error}')
+        return 1
     if not args.start_date or not args.end_date:
         print(f'{COLLECTION_STOPPED_PREFIX}航班方案采集需要起止日期')
         return 1
     if platform == 'xiecheng':
         return collect_ctrip_parallel(db_path, args)
+    if platform == 'qunar':
+        from common.qunar import QunarFlights
+        return collect_parallel(platform, db_path, args, QunarFlights, min(QUNAR_WINDOWS, concurrency), QUNAR_LAUNCH_INTERVAL)
     days = (date.fromisoformat(args.end_date) - date.fromisoformat(args.start_date)).days + 1
     counts = dict(total=len(args.routes) * days, updated=0, empty=0, failed=0, skipped=0, quotes=0)
     browser = BrowserFlights(platform)
@@ -380,11 +391,16 @@ def collect_details(platform, db_path, args):
 
 
 def collect_ctrip_parallel(db_path, args):
-    """Three reusable windows; dispatch at most one new query per second.
+    return collect_parallel('xiecheng', db_path, args, BrowserFlights, min(CTRIP_WINDOWS, getattr(args, 'concurrency', 1)), CTRIP_LAUNCH_INTERVAL)
+
+
+def collect_parallel(platform, db_path, args, browser_class, max_windows, launch_interval):
+    """Reuse independent windows and enforce a global query launch interval.
 
     Only the coordinator writes SQLite and emits progress. A denied request
     cancels the platform queue, including other windows waiting for a response.
     """
+    name = NAMES[platform]
     first = date.fromisoformat(args.start_date)
     days = (date.fromisoformat(args.end_date) - first).days + 1
     tasks = [(depart, arrival, (first + timedelta(days=offset)).isoformat())
@@ -393,7 +409,7 @@ def collect_ctrip_parallel(db_path, args):
     if not tasks:
         return 4
     stop_event = threading.Event()
-    owner = BrowserFlights('xiecheng', stop_event)
+    owner = browser_class(platform, stop_event)
     stopped = None
     consecutive_failures = 0
 
@@ -418,23 +434,23 @@ def collect_ctrip_parallel(db_path, args):
     try:
         owner.open()
         workers = [(1, owner)]
-        for number in range(2, min(CTRIP_WINDOWS, len(tasks)) + 1):
+        for number in range(2, min(max_windows, len(tasks)) + 1):
             workers.append((number, owner.new_window()))
-        print(f'携程使用 {len(workers)} 个窗口并发，任务启动间隔 {CTRIP_LAUNCH_INTERVAL} 秒，共 {len(tasks)} 项', flush=True)
+        print(f'{name}使用 {len(workers)} 个窗口并发，任务启动间隔 {launch_interval} 秒，共 {len(tasks)} 项', flush=True)
         pending = {}
         next_index = 0
         next_launch = 0
-        with ThreadPoolExecutor(max_workers=len(workers), thread_name_prefix='ctrip') as pool:
+        with ThreadPoolExecutor(max_workers=len(workers), thread_name_prefix=platform) as pool:
             while pending or (next_index < len(tasks) and not stop_event.is_set()):
                 if workers and next_index < len(tasks) and not stop_event.is_set() and time.monotonic() >= next_launch:
                     number, worker = workers.pop(0)
                     task = tasks[next_index]
                     next_index += 1
                     started = time.monotonic()
-                    print(f'[窗口 {number}] 查询携程 {task[0]} → {task[1]} {task[2]} 航班方案', flush=True)
+                    print(f'[窗口 {number}] 查询{name} {task[0]} → {task[1]} {task[2]} 航班方案', flush=True)
                     future = pool.submit(fetch, worker, task)
                     pending[future] = (number, worker, task, started)
-                    next_launch = started + CTRIP_LAUNCH_INTERVAL
+                    next_launch = started + launch_interval
                 timeout = None
                 if workers and next_index < len(tasks) and not stop_event.is_set():
                     timeout = max(0, next_launch - time.monotonic())
@@ -447,7 +463,7 @@ def collect_ctrip_parallel(db_path, args):
                     workers.append((number, worker))
                     try:
                         quotes = future.result()
-                        save_flight_quotes(db_path, *task, '携程', quotes)
+                        save_flight_quotes(db_path, *task, name, quotes)
                         counts['updated' if quotes else 'empty'] += 1
                         counts['quotes'] += len(quotes)
                         consecutive_failures = 0
@@ -463,17 +479,17 @@ def collect_ctrip_parallel(db_path, args):
                         consecutive_failures += 1
                         print(f'[窗口 {number}] {task[0]} → {task[1]} {task[2]} 采集失败：{error}；保留已有数据', flush=True)
                         if consecutive_failures >= 2:
-                            stopped = stopped or '连续两项查询失败，已停止携程采集'
+                            stopped = stopped or f'连续两项查询失败，已停止{name}采集'
                             stop_event.set()
                     except Exception as error:
                         counts['failed'] += 1
-                        stopped = stopped or f'浏览器或数据库异常（{type(error).__name__}），已停止携程采集'
+                        stopped = stopped or f'浏览器或数据库异常（{type(error).__name__}），已停止{name}采集'
                         stop_event.set()
                     progress()
     except Exception as error:
         stop_event.set()
         counts['failed'] += 1
-        stopped = str(error) if isinstance(error, CollectionStopped) else f'无法启动携程多窗口采集（{type(error).__name__}）'
+        stopped = str(error) if isinstance(error, CollectionStopped) else f'无法启动{name}多窗口采集（{type(error).__name__}）'
     finally:
         try:
             owner.close()
